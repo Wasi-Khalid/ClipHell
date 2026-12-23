@@ -1,15 +1,15 @@
 name: Desktop Release (.dmg & .exe)
 
 on:
+  workflow_dispatch:
   push:
     tags:
       - "v*"
-  workflow_dispatch:
 
 permissions:
   contents: write
 
-# A re-pushed tag cancels the older queued run instead of competing for a runner.
+# A re-pushed tag cancels the older queued run instead of competing for a Mac runner.
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
@@ -24,65 +24,41 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
+          cache: pip
+          cache-dependency-path: requirements*.txt
 
-      - name: Install ffmpeg-full
-        run: |
-          brew tap homebrew-ffmpeg/ffmpeg
-          brew install ffmpeg-full
+      - name: Install FFmpeg (libass) and Deno
+        run: brew install ffmpeg-full deno
 
-      # FIX 1: prepend to PATH via $GITHUB_PATH for all later steps.
-      # The old `env.PATH: ...:${{ env.PATH }}` evaluated to an empty
-      # string and wiped /usr/bin, /bin, /usr/local/bin, and the
-      # Python install path — the next `python` call would fail.
+      # ffmpeg-full is keg-only, so its binaries are NOT linked into /opt/homebrew/bin.
+      # The build script needs `ffmpeg`/`ffprobe` from the ffmpeg-full keg.
       - name: Put ffmpeg-full on PATH
-        run: echo "/opt/homebrew/opt/ffmpeg-full/bin" >> "$GITHUB_PATH"
+        run: echo "$(brew --prefix ffmpeg-full)/bin" >> "$GITHUB_PATH"
 
-      # FIX 2: otool lives in the active Xcode toolchain, not on the
-      # runner's default PATH. Add it so `subprocess.check_output(["otool", ...])`
-      # in scripts/build_mac_dmg.py resolves.
-      - name: Put Xcode toolchain on PATH
+      # Belt-and-suspenders for `otool`: some runner images/paths can leave it
+      # outside the default PATH. A tiny wrapper delegates to `xcrun otool`.
+      - name: Ensure otool resolves via xcrun
         run: |
-          TOOLCHAIN_BIN="$(xcode-select -p)/Toolchains/XcodeDefault.xctoolchain/usr/bin"
-          if [ -d "$TOOLCHAIN_BIN" ]; then
-            echo "$TOOLCHAIN_BIN" >> "$GITHUB_PATH"
-          else
-            echo "::warning::Xcode toolchain bin not found at $TOOLCHAIN_BIN"
-          fi
+          mkdir -p "$RUNNER_TEMP/bin"
+          cat > "$RUNNER_TEMP/bin/otool" <<'EOF'
+          #!/bin/bash
+          exec xcrun otool "$@"
+          EOF
+          chmod +x "$RUNNER_TEMP/bin/otool"
+          echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
 
-      # FIX 3: heredoc Python avoids the layered YAML → shell → Python
-      # backslash escaping. `set -euo pipefail` makes failures loud.
-      - name: Resolve version
-        id: ver
-        shell: bash
-        run: |
-          set -euo pipefail
-          V="${GITHUB_REF_NAME#v}"
-          if [ "${GITHUB_REF_TYPE:-}" != "tag" ]; then
-            V="$(python - <<'PY'
-          import re, pathlib
-          text = pathlib.Path("pyproject.toml").read_text()
-          print(re.search(r'version\s*=\s*"([^"]+)"', text).group(1))
-          PY
-          )"
-          fi
-          echo "version=$V" >> "$GITHUB_OUTPUT"
+      - name: Install desktop dependencies
+        run: python -m pip install -r requirements-desktop.txt
 
-      - name: Install dependencies
-        run: |
-          python -m pip install --upgrade pip
-          pip install -e ".[desktop]"
-
-      - name: Build .dmg
+      - name: Build macOS .app and .dmg
         env:
-          CLIPHELL_VERSION: ${{ steps.ver.outputs.version }}
+          VANCROFT_VERSION: ${{ github.ref_name }}
         run: python scripts/build_mac_dmg.py
 
-      # FIX 4: glob + if-no-files-found=error — survives small naming
-      # differences in the build script instead of failing silently.
       - uses: actions/upload-artifact@v4
         with:
-          name: macos-dmg
-          path: dist/ClipHell-*-macOS-*.dmg
+          name: Vancroft-macOS-dmg
+          path: dist/Vancroft-*-macOS-*.dmg
           if-no-files-found: error
 
   build-windows:
@@ -94,39 +70,28 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
+          cache: pip
+          cache-dependency-path: requirements*.txt
 
-      - name: Install ffmpeg & Inno Setup
-        run: choco install ffmpeg innosetup -y --no-progress
+      - name: Install Inno Setup
+        run: choco install innosetup -y
 
-      - name: Resolve version
-        id: ver
-        shell: pwsh
-        run: |
-          $V = "${env:GITHUB_REF_NAME}".TrimStart("v")
-          if ("${env:GITHUB_REF_TYPE}" -ne "tag") {
-            $Toml = Get-Content pyproject.toml -Raw
-            if ($Toml -match 'version\s*=\s*"([^"]+)"') { $V = $Matches[1] }
-          }
-          "version=$V" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
+      - name: Install desktop dependencies
+        run: python -m pip install -r requirements-desktop.txt
 
-      - name: Install dependencies
-        run: |
-          python -m pip install --upgrade pip
-          pip install -e ".[desktop]"
-
-      - name: Build .exe
+      - name: Build Windows .exe installer
         shell: pwsh
         env:
-          CLIPHELL_VERSION: ${{ steps.ver.outputs.version }}
-        run: .\scripts\build_win.ps1
+          VANCROFT_VERSION: ${{ github.ref_name }}
+        run: ./scripts/build_win.ps1
 
       - uses: actions/upload-artifact@v4
         with:
-          name: windows-exe
-          path: dist/ClipHell-*-Windows-*-Setup.exe
+          name: Vancroft-Windows-Setup
+          path: dist/Vancroft-*-Windows-x64-Setup.exe
           if-no-files-found: error
 
-  publish-release:
+  release:
     needs: [build-macos, build-windows]
     if: startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-latest
@@ -134,19 +99,16 @@ jobs:
       - uses: actions/download-artifact@v4
         with:
           path: artifacts
+          merge-multiple: true
 
-      # FIX 5: include commit + build timestamp in version.txt.
-      - name: Create version.txt
+      - name: Write version.txt
         run: |
           {
-            echo "${GITHUB_REF_NAME#v}"
+            echo "Vancroft ${GITHUB_REF_NAME}"
             echo "Commit: ${GITHUB_SHA}"
             echo "Built: $(date -u +%Y-%m-%dT%H:%M:%SZ)"
           } > artifacts/version.txt
 
       - uses: softprops/action-gh-release@v2
         with:
-          files: |
-            artifacts/macos-dmg/*.dmg
-            artifacts/windows-exe/*.exe
-            artifacts/version.txt
+          files: artifacts/*
