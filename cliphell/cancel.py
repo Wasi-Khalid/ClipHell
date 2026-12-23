@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import contextvars
 import os
+import signal
 import subprocess
 import threading
 from typing import Any, Optional, Sequence
@@ -78,8 +79,26 @@ class _Registry:
         if proc.poll() is not None:
             return
         try:
-            proc.terminate()
-            proc.wait(timeout=1.5)
+            if os.name == "nt":
+                subprocess.run(
+                    ["taskkill", "/T", "/F", "/PID", str(proc.pid)],
+                    stdout=subprocess.DEVNULL,
+                    stderr=subprocess.DEVNULL,
+                    creationflags=_NO_WINDOW,
+                    timeout=3.0,
+                )
+            else:
+                try:
+                    os.killpg(os.getpgid(proc.pid), signal.SIGTERM)
+                except (ProcessLookupError, PermissionError, OSError):
+                    proc.terminate()
+                try:
+                    proc.wait(timeout=1.5)
+                except subprocess.TimeoutExpired:
+                    try:
+                        os.killpg(os.getpgid(proc.pid), signal.SIGKILL)
+                    except (ProcessLookupError, PermissionError, OSError):
+                        proc.kill()
         except Exception:
             try:
                 proc.kill()
@@ -136,10 +155,16 @@ def popen_flags() -> int:
     return _NO_WINDOW
 
 
-def track_popen(cmd: Sequence[str], **kwargs: Any) -> subprocess.Popen:
-    raise_if_cancelled()
+def _session_kwargs(kwargs: dict[str, Any]) -> None:
     if _NO_WINDOW and "creationflags" not in kwargs:
         kwargs["creationflags"] = _NO_WINDOW
+    if os.name != "nt" and "start_new_session" not in kwargs:
+        kwargs["start_new_session"] = True
+
+
+def track_popen(cmd: Sequence[str], **kwargs: Any) -> subprocess.Popen:
+    raise_if_cancelled()
+    _session_kwargs(kwargs)
     proc = subprocess.Popen(list(cmd), **kwargs)
     _registry.attach(active_job_id(), proc)
     return proc
@@ -159,8 +184,7 @@ def run_managed(
     **kwargs: Any,
 ) -> subprocess.CompletedProcess:
     raise_if_cancelled()
-    if _NO_WINDOW and "creationflags" not in kwargs:
-        kwargs["creationflags"] = _NO_WINDOW
+    _session_kwargs(kwargs)
     if capture_output:
         kwargs.setdefault("stdout", subprocess.PIPE)
         kwargs.setdefault("stderr", subprocess.PIPE)

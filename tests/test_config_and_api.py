@@ -60,3 +60,26 @@ def test_setup_check_structure():
     env = setup_check.check_environment()
     for key in ("ready", "ffmpeg", "js_runtime", "whisper", "cuda", "ai", "task"):
         assert key in env
+
+
+def test_cancel_and_delete_job_does_not_resurrect(monkeypatch, tmp_path):
+    from cliphell import api
+
+    monkeypatch.setattr(config, "JOBS_DIR", tmp_path / "jobs")
+    config.JOBS_DIR.mkdir(parents=True, exist_ok=True)
+    job = api._new_job_record("https://youtube.com/watch?v=test", "Test Video", {"url": "x"})
+    jid = job["id"]
+
+    client = TestClient(app)
+    r_cancel = client.post(f"/api/jobs/{jid}/cancel")
+    assert r_cancel.status_code == 200
+    r_del = client.delete(f"/api/jobs/{jid}")
+    assert r_del.status_code == 200
+
+    # Simulate late worker write after delete — must NOT resurrect the job
+    job["status"] = "failed"
+    job["message"] = "Late write"
+    assert api._save_job(job) is False
+    assert all(j["id"] != jid for j in client.get("/api/jobs").json())
+    assert not (config.JOBS_DIR / jid / "job.json").exists()
+    assert client.get(f"/api/jobs/{jid}").status_code == 404

@@ -15,6 +15,16 @@ def test_gameplay_crop_excludes_corner_webcam():
     assert game.x + game.w <= cam.x
     assert game.w >= 1100
 
+    # Centered gameplay crop keeps hero DEAD CENTER on full frame when webcam doesn't overlap
+    thumb_crop = reframing.centered_gameplay_crop(1920, 1080, 1080, 1920, PixelRect(1302, 820, 618, 260), pad=10)
+    assert abs((thumb_crop.x + thumb_crop.w / 2) - 960) <= 2
+    assert thumb_crop.x + thumb_crop.w <= 1292
+
+    # When webcam slightly overlaps (split 30/70 gameplay panel 1080x1344), nudges minimally — never shifts to 651px
+    panel_crop = reframing.centered_gameplay_crop(1920, 1080, 1080, 1344, PixelRect(1302, 820, 618, 260), pad=4)
+    assert panel_crop.x + panel_crop.w <= 1298
+    assert panel_crop.x + panel_crop.w / 2 >= 840
+
 
 def test_resolve_layout_supports_all_split_and_cam_top_modes():
     for mode in ("split_50_50", "split_70_30", "split_30_70", "cam_top_30_70", "cam_top_50_50", "fit", "fill", "podcast"):

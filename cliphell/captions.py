@@ -177,14 +177,27 @@ def _escape_ass(text: str) -> str:
     return text.replace("{", "(").replace("}", ")").replace("\\", "")
 
 
-def _chunk_words(words: Sequence[TimedWord], group_size: int = 4) -> list[list[TimedWord]]:
+def _chunk_words(
+    words: Sequence[TimedWord],
+    group_size: int = 3,
+    max_chars: int = 18,
+    max_gap: float = 0.6,
+) -> list[list[TimedWord]]:
     groups: list[list[TimedWord]] = []
     current: list[TimedWord] = []
     for w in words:
-        if current and (len(current) >= group_size or (w.start - current[-1].end) > 0.7):
+        chars = sum(len(x.text) for x in current) + len(current)
+        if current and (
+            len(current) >= group_size
+            or chars + len(w.text) > max_chars
+            or (w.start - current[-1].end) > max_gap
+        ):
             groups.append(current)
             current = []
         current.append(w)
+        if w.text.endswith((".", "?", "!", ",")):
+            groups.append(current)
+            current = []
     if current:
         groups.append(current)
     return groups
@@ -200,18 +213,21 @@ def build_ass_script(
     use_emoji: bool = False,
     hook_text: str = "",
     y_override: Optional[float] = None,
+    hook_top: Optional[int] = None,
 ) -> str:
     """Create a complete ASS subtitle document for burned-in animated captions."""
     style = CAPTION_STYLES.get(style_id, CAPTION_STYLES["yellow"])
-    scale = min(out_w, out_h) / 1080.0
+    scale = min(out_w, out_h) / 1080.0 * (1.0 if out_h > out_w else 0.85)
     font_size = max(28, int(round(style["size"] * scale)))
+    hook_size = max(34, int(round(64 * scale)))
     outline = max(2, int(round(style["outline"] * scale)))
     active_c = style["active_ass"]
     kw_c = pick_keyword_color(active_c)
     v_pos = y_override if y_override is not None else float(style["v_pos"])
     y_px = int(round(out_h * v_pos))
     x_px = out_w // 2
-    margin_lr = max(40, int(out_w * 0.06))
+    margin_lr = max(40, int(round(out_w * 0.065)))
+    hook_y = max(40, hook_top - int(round(hook_size * 0.6))) if hook_top is not None else int(round(out_h * 0.12))
 
     header = "\n".join([
         "[Script Info]",
@@ -225,10 +241,10 @@ def build_ass_script(
         "Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, "
         "Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, "
         "Shadow, Alignment, MarginL, MarginR, MarginV, Encoding",
-        f"Style: Caption,{style['font']},{font_size},&H00FFFFFF&,&H000000FF&,&H00000000&,&H80000000&,"
-        f"-1,0,0,0,100,100,0,0,1,{outline},2,5,{margin_lr},{margin_lr},20,1",
-        f"Style: Hook,{style['font']},{max(36, int(font_size * 0.72))},&H00FFFFFF&,&H000000FF&,"
-        f"&H00000000&,&HA0000000&,-1,0,0,0,100,100,0,0,3,2,0,8,{margin_lr},{margin_lr},48,1",
+        f"Style: Caption,{style['font']},{font_size},&H00FFFFFF&,&H000000FF&,&H00000000&,&H96000000&,"
+        f"-1,0,0,0,100,100,0,0,1,{outline},3,5,{margin_lr},{margin_lr},20,1",
+        f"Style: Hook,Arial Black,{hook_size},&H00101010&,&H00101010&,&H00FFFFFF&,&H00FFFFFF&,"
+        f"-1,0,0,0,100,100,0,0,3,16,0,8,{margin_lr},{margin_lr},48,1",
         "",
         "[Events]",
         "Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text",
@@ -236,23 +252,24 @@ def build_ass_script(
 
     events: list[str] = []
     if hook_text.strip():
-        clean_hook = _escape_ass(hook_text.strip())
-        if style["upper"]:
-            clean_hook = clean_hook.upper()
+        clean_hook = _escape_ass(hook_text.strip().upper())
         events.append(
-            f"Dialogue: 2,0:00:00.00,0:00:03.20,Hook,,0,0,0,,"
-            f"{{\\an8\\pos({x_px},{int(out_h * 0.11)})\\fad(120,250)}}{clean_hook}"
+            f"Dialogue: 2,0:00:00.00,0:00:03.50,Hook,,0,0,0,,"
+            f"{{\\an8\\pos({x_px},{hook_y})\\fad(120,250)}}{clean_hook}"
         )
 
-    for group in _chunk_words(words, group_size=4):
+    for group in _chunk_words(words):
         texts = [_escape_ass(w.text.upper() if style["upper"] else w.text) for w in group]
         kw_set = set(select_keyword_indices([w.text for w in group], max_items=1)) if highlight_keywords else set()
-        emoji_suffix = ""
+        emo_at: Optional[int] = None
+        emo_str: Optional[str] = None
         if use_emoji:
-            for w in group:
-                em = lookup_emoji(w.text)
+            # Prefer attaching the emoji to the highlighted keyword, falling back to any matching word
+            order = sorted(range(len(group)), key=lambda idx: (idx not in kw_set, idx))
+            for idx in order:
+                em = lookup_emoji(group[idx].text)
                 if em:
-                    emoji_suffix = f" {em}"
+                    emo_at, emo_str = idx, em
                     break
 
         for active_idx, word in enumerate(group):
@@ -264,16 +281,27 @@ def build_ass_script(
             for j, tok in enumerate(texts):
                 if style["reveal"] and j > active_idx:
                     continue
-                if j == active_idx:
-                    rendered_tokens.append(f"{{\\c{active_c}\\fscx108\\fscy108}}{tok}{{\\c&HFFFFFF&\\fscx100\\fscy100}}")
-                elif j in kw_set:
-                    rendered_tokens.append(f"{{\\c{kw_c}}}{tok}{{\\c&HFFFFFF&}}")
+                is_active = j == active_idx
+                is_kw = j in kw_set
+                if is_active:
+                    col = kw_c if is_kw else active_c
+                    peak_scale = 118 if is_kw else 110
+                    styled = (
+                        f"{{\\c{col}\\fscx82\\fscy82\\t(0,95,\\fscx{peak_scale}\\fscy{peak_scale})}}"
+                        f"{tok}{{\\c&HFFFFFF&\\fscx100\\fscy100}}"
+                    )
+                elif is_kw:
+                    styled = f"{{\\c{kw_c}\\fscx112\\fscy112}}{tok}{{\\c&HFFFFFF&\\fscx100\\fscy100}}"
                 else:
-                    rendered_tokens.append(tok)
-            line_body = " ".join(rendered_tokens) + (emoji_suffix if active_idx == len(group) - 1 else "")
+                    styled = tok
+                if emo_str and j == emo_at:
+                    styled = f"{styled} {emo_str}"
+                rendered_tokens.append(styled)
+            pop_in = r"{\fscx84\fscy84\t(0,85,\fscx100\fscy100)}" if active_idx == 0 else ""
+            line_body = " ".join(rendered_tokens)
             events.append(
                 f"Dialogue: 1,{ev_start},{ev_end},Caption,,0,0,0,,"
-                f"{{\\an5\\pos({x_px},{y_px})}}{line_body}"
+                f"{{\\an5\\pos({x_px},{y_px})}}{pop_in}{line_body}"
             )
 
     return header + "\n" + "\n".join(events) + "\n"

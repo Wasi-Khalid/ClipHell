@@ -1,6 +1,7 @@
 """Video acquisition (YouTube & local), cookie validation, and English transcription."""
 from __future__ import annotations
 
+import html
 import json
 import os
 import re
@@ -119,7 +120,13 @@ def save_cookies_text(raw_text: str) -> tuple[bool, str]:
     if not ok:
         return False, msg
     config.COOKIES_PATH.parent.mkdir(parents=True, exist_ok=True)
-    config.COOKIES_PATH.write_text(raw_text, encoding="utf-8")
+    tmp = config.COOKIES_PATH.with_suffix(".tmp")
+    tmp.write_text(raw_text, encoding="utf-8")
+    try:
+        os.chmod(tmp, 0o600)
+    except OSError:
+        pass
+    os.replace(tmp, config.COOKIES_PATH)
     return True, msg
 
 
@@ -213,8 +220,21 @@ def pick_english_caption_track(tracks: dict[str, list[dict]]) -> Optional[tuple[
     return None
 
 
+_TAG_BRACKET_RE = re.compile(r"\[[^\]]*\]|\([^)]*\)")
+_NOISE_TOKEN_RE = re.compile(r"^(?:>>+|<<+|[♪♫]+|[-–—]+)$")
+
+
+def clean_caption_text(raw: str) -> str:
+    """Strip YouTube caption markers like >>, <<, [music], [singing], (laughter), and ♪."""
+    cleaned = html.unescape(raw or "")
+    cleaned = _TAG_BRACKET_RE.sub(" ", cleaned)
+    cleaned = cleaned.replace(">>", " ").replace("<<", " ").replace("♪", " ").replace("♫", " ")
+    tokens = [t.strip() for t in cleaned.split() if t.strip() and not _NOISE_TOKEN_RE.match(t.strip())]
+    return " ".join(tokens)
+
+
 def parse_json3_words(payload: dict) -> list[TimedWord]:
-    """Parse YouTube json3 caption events into approximate word-level TimedWord items."""
+    """Parse YouTube json3 caption events into clean word-level TimedWord items."""
     words: list[TimedWord] = []
     for ev in payload.get("events", []):
         segs = ev.get("segs")
@@ -222,11 +242,11 @@ def parse_json3_words(payload: dict) -> list[TimedWord]:
             continue
         t_start = float(ev.get("tStartMs", 0)) / 1000.0
         d_dur = float(ev.get("dDurationMs", 0)) / 1000.0
-        has_offsets = any("tOffsetMs" in s for s in segs)
+        has_offsets = any("tOffsetMs" in s for s in segs[1:])
 
         if has_offsets:
             for idx, seg in enumerate(segs):
-                txt = str(seg.get("utf8", "")).replace("\n", " ").strip()
+                txt = clean_caption_text(str(seg.get("utf8", "")).replace("\n", " "))
                 if not txt:
                     continue
                 ws = t_start + float(seg.get("tOffsetMs", 0)) / 1000.0
@@ -239,8 +259,9 @@ def parse_json3_words(payload: dict) -> list[TimedWord]:
                 for ti, tok in enumerate(tokens):
                     words.append(TimedWord(tok, round(ws + ti * span, 3), round(ws + (ti + 1) * span, 3)))
         else:
-            joined = " ".join(str(s.get("utf8", "")).replace("\n", " ") for s in segs)
-            tokens = joined.split()
+            joined = " ".join(clean_caption_text(str(s.get("utf8", "")).replace("\n", " ")) for s in segs)
+            # Clean again after joining in case a tag spanned multiple segments
+            tokens = clean_caption_text(joined).split()
             if not tokens:
                 continue
             span = max(0.05, d_dur / len(tokens)) if d_dur > 0 else 0.25
@@ -305,6 +326,7 @@ def transcribe_english_whisper(
             language="en",
             beam_size=settings.whisper_beam_size,
             word_timestamps=True,
+            vad_filter=True,
             condition_on_previous_text=False,
         )
         collected: list[TimedWord] = []
@@ -402,13 +424,18 @@ def download_youtube_source(
     try:
         with yt_dlp.YoutubeDL(ydl_opts) as ydl:
             info = ydl.extract_info(url, download=False)
+            cancel.raise_if_cancelled()
+            if info.get("is_live"):
+                raise SourceError("Live streams cannot be clipped until the stream ends.")
             duration = float(info.get("duration") or 0.0)
             if duration > config.MAX_VIDEO_HOURS * 3600:
                 raise SourceError(f"Video exceeds maximum duration of {config.MAX_VIDEO_HOURS} hours.")
             info = ydl.extract_info(url, download=True)
+            cancel.raise_if_cancelled()
     except cancel.JobCancelledError:
         raise
     except Exception as exc:
+        cancel.raise_if_cancelled()
         msg = str(exc)
         if is_bot_check_error(msg):
             raise YouTubeAuthRequiredError(

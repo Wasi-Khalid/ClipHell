@@ -7,10 +7,17 @@
   <link rel="stylesheet" href="/static/styles.css" />
 </head>
 <body>
-  <header class="topbar">
-    <div class="brand">
+  <header class="topbar pywebview-drag-region">
+    <div class="topbar-left">
+      <div id="macControls" class="mac-controls" aria-label="Window controls">
+        <button id="macClose" class="tl-btn tl-close" title="Close" aria-label="Close"><span>×</span></button>
+        <button id="macMin" class="tl-btn tl-min" title="Minimize" aria-label="Minimize"><span>−</span></button>
+        <button id="macMax" class="tl-btn tl-max" title="Maximize" aria-label="Maximize"><span>+</span></button>
+      </div>
       <span class="brand-mark">CLIP<span>HELL</span></span>
+      <span class="brand-by">by <img src="/static/vancroft-logo.png" alt="Vancroft" class="brand-by-logo" /></span>
     </div>
+
     <div class="topbar-actions">
       <button id="btnCookies" class="top-btn" type="button">
         <span class="dot" id="cookieDot"></span>YouTube setup
@@ -18,7 +25,7 @@
       <button id="btnSettings" class="top-btn" type="button">Settings</button>
       <button id="engineBadge" class="status-pill" type="button" title="Open System Setup">
         <span class="dot ok" id="engineDot"></span>
-        <span id="engineText">Loading…</span>
+        <span id="engineText">Checking…</span>
       </button>
       <div id="winControls" class="win-controls hidden">
         <button id="winMin" class="win-btn" title="Minimize" aria-label="Minimize">
@@ -36,159 +43,214 @@
 
   <main class="workspace">
     <aside class="sidebar">
-      <div class="segmented" role="tablist">
-        <button class="seg-btn active" data-source="url" type="button">YouTube URL</button>
-        <button class="seg-btn" data-source="file" type="button">Local File</button>
-      </div>
-
-      <div id="panelUrl" class="input-panel">
-        <input id="inputUrl" type="url" placeholder="https://youtube.com/watch?v=..." autocomplete="off" />
-      </div>
-      <div id="panelFile" class="input-panel hidden">
-        <input id="inputFile" type="file" accept="video/*" />
-      </div>
-
-      <button id="btnGenerate" class="primary-btn" type="button">Generate Clips</button>
-
-      <section class="group">
-        <div class="group-label">Presets</div>
-        <div class="preset-grid">
-          <button class="chip" data-preset="gaming_70_30" type="button">Gaming 70/30</button>
-          <button class="chip" data-preset="streamer_50_50" type="button">Streamer 50/50</button>
-          <button class="chip" data-preset="cam_top_30_70" type="button">Cam Top 30/70</button>
-          <button class="chip" data-preset="podcast" type="button">Podcast</button>
-          <button class="chip" data-preset="talking_head" type="button">Talking Head</button>
+      <div class="sidebar-scroll">
+        <div class="segmented" role="tablist">
+          <button class="seg-btn active" data-source="url" type="button">YouTube URL</button>
+          <button class="seg-btn" data-source="file" type="button">Local File</button>
         </div>
-      </section>
 
-      <section class="group">
-        <div class="group-label">Output</div>
-        <div class="output-row">
-          <div class="sub-group">
-            <span class="sub-label">Clips</span>
-            <div class="pill-strip" id="clipCountGroup">
-              <button class="pill-opt" data-clips="1" type="button">1</button>
-              <button class="pill-opt active" data-clips="3" type="button">3</button>
-              <button class="pill-opt" data-clips="5" type="button">5</button>
-              <button class="pill-opt" data-clips="8" type="button">8</button>
+        <div id="panelUrl" class="input-panel">
+          <input id="inputUrl" type="url" placeholder="https://youtube.com/watch?v=..." autocomplete="off" />
+        </div>
+        <div id="panelFile" class="input-panel hidden">
+          <input id="inputFile" type="file" accept="video/*" />
+        </div>
+        <div class="folder-input-wrap">
+          <input id="optFolder" type="text" list="folderOptions" maxlength="40" placeholder="Folder / game (optional, e.g. Valorant)" autocomplete="off" />
+          <datalist id="folderOptions"></datalist>
+        </div>
+
+        <section class="group">
+          <div class="group-label">Presets</div>
+          <div class="preset-grid">
+            <button class="chip" data-preset="gaming_70_30" type="button">Gaming 70/30</button>
+            <button class="chip" data-preset="streamer_50_50" type="button">Streamer 50/50</button>
+            <button class="chip" data-preset="cam_top_30_70" type="button">Cam Top 30/70</button>
+            <button class="chip" data-preset="podcast" type="button">Podcast</button>
+            <button class="chip" data-preset="talking_head" type="button">Talking Head</button>
+          </div>
+        </section>
+
+        <section class="group">
+          <div class="group-label">Output</div>
+          <div class="output-row-inline">
+            <div class="sub-group">
+              <span class="sub-label">Clips</span>
+              <div class="pill-strip" id="clipCountGroup">
+                <button class="pill-opt" data-clips="1" type="button">1</button>
+                <button class="pill-opt active" data-clips="3" type="button">3</button>
+                <button class="pill-opt" data-clips="5" type="button">5</button>
+                <button class="pill-opt" data-clips="8" type="button">8</button>
+              </div>
+            </div>
+            <div class="sub-group">
+              <span class="sub-label">Length</span>
+              <div class="pill-strip" id="clipLengthGroup">
+                <button class="pill-opt" data-len="15,30" type="button">15–30s</button>
+                <button class="pill-opt active" data-len="30,60" type="button">30–60s</button>
+                <button class="pill-opt" data-len="45,60" type="button">45–60s</button>
+                <button class="pill-opt" data-len="60,90" type="button">60–90s</button>
+              </div>
             </div>
           </div>
-          <div class="sub-group">
-            <span class="sub-label">Length</span>
-            <div class="pill-strip" id="clipLengthGroup">
-              <button class="pill-opt" data-len="15,30" type="button">15–30s</button>
-              <button class="pill-opt active" data-len="30,60" type="button">30–60s</button>
-              <button class="pill-opt" data-len="45,60" type="button">45–60s</button>
-              <button class="pill-opt" data-len="60,90" type="button">60–90s</button>
+        </section>
+
+        <section class="group">
+          <div class="group-label">Aspect Ratio</div>
+          <div class="tray">
+            <div class="aspect-grid" id="aspectGroup">
+              <button class="aspect-card active" data-aspect="9:16" type="button">
+                <svg viewBox="0 0 18 24"><rect x="3" y="1.5" width="12" height="21" rx="2" /></svg>
+                <span>9:16</span>
+              </button>
+              <button class="aspect-card" data-aspect="1:1" type="button">
+                <svg viewBox="0 0 22 22"><rect x="2.5" y="2.5" width="17" height="17" rx="2" /></svg>
+                <span>1:1</span>
+              </button>
+              <button class="aspect-card" data-aspect="16:9" type="button">
+                <svg viewBox="0 0 26 18"><rect x="1.5" y="2.5" width="23" height="13" rx="2" /></svg>
+                <span>16:9</span>
+              </button>
             </div>
           </div>
-        </div>
-      </section>
+        </section>
 
-      <section class="group">
-        <div class="group-label">Aspect Ratio</div>
-        <div class="aspect-grid" id="aspectGroup">
-          <button class="aspect-card active" data-aspect="9:16" type="button">
-            <svg viewBox="0 0 18 24"><rect x="3" y="1.5" width="12" height="21" rx="2" /></svg>
-            <span>9:16</span>
-          </button>
-          <button class="aspect-card" data-aspect="1:1" type="button">
-            <svg viewBox="0 0 22 22"><rect x="2.5" y="2.5" width="17" height="17" rx="2" /></svg>
-            <span>1:1</span>
-          </button>
-          <button class="aspect-card" data-aspect="16:9" type="button">
-            <svg viewBox="0 0 26 18"><rect x="1.5" y="2.5" width="23" height="13" rx="2" /></svg>
-            <span>16:9</span>
-          </button>
-        </div>
-      </section>
+        <section class="group">
+          <div class="group-label">Framing</div>
+          <div class="tray">
+            <div class="layout-grid" id="layoutGroup">
+              <button class="layout-card" data-layout="auto" type="button">
+                <svg class="wf" viewBox="0 0 20 28"><rect x="1" y="1" width="18" height="26" rx="2" class="wf-out"/><text x="10" y="17.5" text-anchor="middle" class="wf-txt">AI</text></svg>
+                <strong>Auto</strong><span>Smart fit</span>
+              </button>
+              <button class="layout-card" data-layout="split_50_50" type="button">
+                <svg class="wf" viewBox="0 0 20 28"><rect x="1" y="1" width="18" height="26" rx="2" class="wf-out"/><rect x="2.5" y="2.5" width="15" height="11" rx="1" class="wf-game"/><rect x="2.5" y="14.5" width="15" height="11" rx="1" class="wf-cam"/></svg>
+                <strong>Streamer 50/50</strong><span>50% Game · 50% Cam</span>
+              </button>
+              <button class="layout-card active" data-layout="split_70_30" type="button">
+                <svg class="wf" viewBox="0 0 20 28"><rect x="1" y="1" width="18" height="26" rx="2" class="wf-out"/><rect x="2.5" y="2.5" width="15" height="16" rx="1" class="wf-game"/><rect x="2.5" y="19.5" width="15" height="6" rx="1" class="wf-cam"/></svg>
+                <strong>Streamer 70/30</strong><span>70% Game · 30% Cam</span>
+              </button>
+              <button class="layout-card" data-layout="cam_top_30_70" type="button">
+                <svg class="wf" viewBox="0 0 20 28"><rect x="1" y="1" width="18" height="26" rx="2" class="wf-out"/><rect x="2.5" y="2.5" width="15" height="6" rx="1" class="wf-cam"/><rect x="2.5" y="9.5" width="15" height="16" rx="1" class="wf-game"/></svg>
+                <strong>Split 30/70</strong><span>30% Cam · 70% Game</span>
+              </button>
+              <button class="layout-card" data-layout="split_40_60" type="button">
+                <svg class="wf" viewBox="0 0 20 28"><rect x="1" y="1" width="18" height="26" rx="2" class="wf-out"/><rect x="2.5" y="2.5" width="15" height="9" rx="1" class="wf-cam"/><rect x="2.5" y="12.5" width="15" height="13" rx="1" class="wf-game"/></svg>
+                <strong>Split 40/60</strong><span>40% Cam · 60% Game</span>
+              </button>
+              <button class="layout-card" data-layout="cam_top_50_50" type="button">
+                <svg class="wf" viewBox="0 0 20 28"><rect x="1" y="1" width="18" height="26" rx="2" class="wf-out"/><rect x="2.5" y="2.5" width="15" height="11" rx="1" class="wf-cam"/><rect x="2.5" y="14.5" width="15" height="11" rx="1" class="wf-game"/></svg>
+                <strong>Cam Top 50/50</strong><span>50% Cam · 50% Game</span>
+              </button>
+              <button class="layout-card" data-layout="fill" type="button">
+                <svg class="wf" viewBox="0 0 20 28"><rect x="1" y="1" width="18" height="26" rx="2" class="wf-out"/><circle cx="10" cy="11" r="3.5" class="wf-cam"/><path d="M4.5 22c1-4 10-4 11 0" class="wf-out"/></svg>
+                <strong>Fill Speaker</strong><span>Track speaker</span>
+              </button>
+              <button class="layout-card" data-layout="fit" type="button">
+                <svg class="wf" viewBox="0 0 20 28"><rect x="1" y="1" width="18" height="26" rx="2" class="wf-out"/><rect x="2.5" y="8.5" width="15" height="11" rx="1" class="wf-cam"/></svg>
+                <strong>Fit</strong><span>Blur backdrop</span>
+              </button>
+              <button class="layout-card" data-layout="podcast" type="button">
+                <svg class="wf" viewBox="0 0 20 28"><rect x="1" y="1" width="18" height="26" rx="2" class="wf-out"/><circle cx="7" cy="12" r="2.6" class="wf-cam"/><circle cx="13" cy="15" r="2.6" class="wf-game"/></svg>
+                <strong>Podcast</strong><span>Sticky speaker</span>
+              </button>
+            </div>
+          </div>
+        </section>
 
-      <section class="group">
-        <div class="group-label">Framing</div>
-        <div class="layout-grid" id="layoutGroup">
-          <button class="layout-card" data-layout="auto" type="button">
-            <svg class="wf" viewBox="0 0 20 28"><rect x="1" y="1" width="18" height="26" rx="2" class="wf-out"/><text x="10" y="17.5" text-anchor="middle" class="wf-txt">AI</text></svg>
-            <strong>Auto</strong><span>Smart fit</span>
-          </button>
-          <button class="layout-card" data-layout="split_50_50" type="button">
-            <svg class="wf" viewBox="0 0 20 28"><rect x="1" y="1" width="18" height="26" rx="2" class="wf-out"/><rect x="2.5" y="2.5" width="15" height="11" rx="1" class="wf-game"/><rect x="2.5" y="14.5" width="15" height="11" rx="1" class="wf-cam"/></svg>
-            <strong>Streamer 50/50</strong><span>50% Game · 50% Cam</span>
-          </button>
-          <button class="layout-card active" data-layout="split_70_30" type="button">
-            <svg class="wf" viewBox="0 0 20 28"><rect x="1" y="1" width="18" height="26" rx="2" class="wf-out"/><rect x="2.5" y="2.5" width="15" height="16" rx="1" class="wf-game"/><rect x="2.5" y="19.5" width="15" height="6" rx="1" class="wf-cam"/></svg>
-            <strong>Streamer 70/30</strong><span>70% Game · 30% Cam</span>
-          </button>
-          <button class="layout-card" data-layout="cam_top_30_70" type="button">
-            <svg class="wf" viewBox="0 0 20 28"><rect x="1" y="1" width="18" height="26" rx="2" class="wf-out"/><rect x="2.5" y="2.5" width="15" height="6" rx="1" class="wf-cam"/><rect x="2.5" y="9.5" width="15" height="16" rx="1" class="wf-game"/></svg>
-            <strong>Cam Top 30/70</strong><span>30% Cam · 70% Game</span>
-          </button>
-          <button class="layout-card" data-layout="cam_top_50_50" type="button">
-            <svg class="wf" viewBox="0 0 20 28"><rect x="1" y="1" width="18" height="26" rx="2" class="wf-out"/><rect x="2.5" y="2.5" width="15" height="11" rx="1" class="wf-cam"/><rect x="2.5" y="14.5" width="15" height="11" rx="1" class="wf-game"/></svg>
-            <strong>Cam Top 50/50</strong><span>50% Cam · 50% Game</span>
-          </button>
-          <button class="layout-card" data-layout="fill" type="button">
-            <svg class="wf" viewBox="0 0 20 28"><rect x="1" y="1" width="18" height="26" rx="2" class="wf-out"/><circle cx="10" cy="11" r="3.5" class="wf-cam"/><path d="M4.5 22c1-4 10-4 11 0" class="wf-out"/></svg>
-            <strong>Fill Speaker</strong><span>Track speaker</span>
-          </button>
-          <button class="layout-card" data-layout="fit" type="button">
-            <svg class="wf" viewBox="0 0 20 28"><rect x="1" y="1" width="18" height="26" rx="2" class="wf-out"/><rect x="2.5" y="8.5" width="15" height="11" rx="1" class="wf-cam"/></svg>
-            <strong>Fit</strong><span>Blur backdrop</span>
-          </button>
-          <button class="layout-card" data-layout="podcast" type="button">
-            <svg class="wf" viewBox="0 0 20 28"><rect x="1" y="1" width="18" height="26" rx="2" class="wf-out"/><circle cx="7" cy="12" r="2.6" class="wf-cam"/><circle cx="13" cy="15" r="2.6" class="wf-game"/></svg>
-            <strong>Podcast</strong><span>Sticky dual speaker</span>
-          </button>
-        </div>
-      </section>
+        <section class="group">
+          <div class="group-label">Captions &amp; Audio</div>
+          <div class="cap-grid" id="styleGroup">
+            <button class="cap-card active" data-style="yellow" type="button">
+              <div class="cap-preview" data-cap-preview="yellow"></div>
+              <span class="cap-name">Bold Yellow</span>
+            </button>
+            <button class="cap-card" data-style="green" type="button">
+              <div class="cap-preview" data-cap-preview="green"></div>
+              <span class="cap-name">Green Pop</span>
+            </button>
+            <button class="cap-card" data-style="beast" type="button">
+              <div class="cap-preview" data-cap-preview="beast"></div>
+              <span class="cap-name">Comic</span>
+            </button>
+            <button class="cap-card" data-style="anton" type="button">
+              <div class="cap-preview" data-cap-preview="anton"></div>
+              <span class="cap-name">Impact</span>
+            </button>
+            <button class="cap-card" data-style="bebas" type="button">
+              <div class="cap-preview" data-cap-preview="bebas"></div>
+              <span class="cap-name">Tall</span>
+            </button>
+            <button class="cap-card" data-style="clean" type="button">
+              <div class="cap-preview" data-cap-preview="clean"></div>
+              <span class="cap-name">Clean White</span>
+            </button>
+            <button class="cap-card" data-style="reveal" type="button">
+              <div class="cap-preview" data-cap-preview="reveal"></div>
+              <span class="cap-name">Build-up</span>
+            </button>
+          </div>
 
-      <section class="group">
-        <div class="group-label">Caption Style</div>
-        <div class="style-grid" id="styleGroup">
-          <button class="style-card active" data-style="yellow" type="button"><span class="sw" style="color:#FFF600">AB</span>Bold Yellow</button>
-          <button class="style-card" data-style="green" type="button"><span class="sw" style="color:#4DFF5C">AB</span>Green Pop</button>
-          <button class="style-card" data-style="beast" type="button"><span class="sw" style="color:#FFF600">POW</span>Comic</button>
-          <button class="style-card" data-style="anton" type="button"><span class="sw" style="color:#FF3B3B">BIG</span>Impact</button>
-          <button class="style-card" data-style="bebas" type="button"><span class="sw" style="color:#00E6FF">TALL</span>Tall</button>
-          <button class="style-card" data-style="clean" type="button"><span class="sw" style="color:#7AD2FF">Aa</span>Clean White</button>
-          <button class="style-card" data-style="reveal" type="button"><span class="sw" style="color:#FFE100">Pop</span>Build-up</button>
-        </div>
-      </section>
+          <div class="switch-list">
+            <label class="switch-row">
+              <span>Highlight keywords</span>
+              <input id="optKeywords" type="checkbox" checked />
+              <span class="switch"></span>
+            </label>
+            <label class="switch-row">
+              <span>Keyword emojis</span>
+              <input id="optEmoji" type="checkbox" />
+              <span class="switch"></span>
+            </label>
+            <label class="switch-row">
+              <span>Opening hook</span>
+              <input id="optHook" type="checkbox" checked />
+              <span class="switch"></span>
+            </label>
+            <label class="switch-row">
+              <span>Trim pauses &amp; fillers</span>
+              <input id="optTrim" type="checkbox" />
+              <span class="switch"></span>
+            </label>
+            <label class="switch-row">
+              <span>Gameplay thumbnails</span>
+              <input id="optThumb" type="checkbox" checked />
+              <span class="switch"></span>
+            </label>
+          </div>
+        </section>
 
-      <section class="group">
-        <div class="group-label">Effects</div>
-        <div class="toggles-grid">
-          <label><input id="optTrim" type="checkbox" /> Trim pauses</label>
-          <label><input id="optKeywords" type="checkbox" checked /> Keywords</label>
-          <label><input id="optEmoji" type="checkbox" /> Emoji hints</label>
-          <label><input id="optHook" type="checkbox" checked /> Hook banner</label>
-          <label class="span-2"><input id="optThumb" type="checkbox" checked /> Gameplay-only thumbnail</label>
-        </div>
-      </section>
+        <details class="accordion">
+          <summary>Topic &amp; Time Range <span class="chev">▾</span></summary>
+          <div class="accordion-body">
+            <label class="acc-label">Moment Focus (optional)
+              <textarea id="optPrompt" rows="2" placeholder="e.g. funny reactions or clutch plays"></textarea>
+            </label>
+            <div class="row-2">
+              <label class="acc-label">Start (sec)
+                <input id="optStartTime" type="number" min="0" step="1" placeholder="0" />
+              </label>
+              <label class="acc-label">End (sec)
+                <input id="optEndTime" type="number" min="1" step="1" placeholder="Full" />
+              </label>
+            </div>
+          </div>
+        </details>
+      </div>
 
-      <section class="group">
-        <div class="group-label">Moment Focus (optional)</div>
-        <textarea id="optPrompt" rows="2" placeholder="e.g. funny reactions or clutch plays"></textarea>
-      </section>
-
-      <section class="group row-2">
-        <div>
-          <div class="group-label">Start (sec)</div>
-          <input id="optStartTime" type="number" min="0" step="1" placeholder="0" />
-        </div>
-        <div>
-          <div class="group-label">End (sec)</div>
-          <input id="optEndTime" type="number" min="1" step="1" placeholder="Full" />
-        </div>
-      </section>
+      <div class="sidebar-footer">
+        <button id="btnGenerate" class="primary-btn" type="button">Generate Clips</button>
+      </div>
     </aside>
 
     <section class="content">
       <div id="setupBanner" class="setup-banner hidden">
         <div class="setup-banner-text">
           <strong>Finish setup before clipping</strong>
-          <span id="setupBannerDetail">Some AI models or runtimes haven't been downloaded yet.</span>
+          <span id="setupBannerDetail">Some AI models or runtimes haven't been started or downloaded yet.</span>
         </div>
-        <button id="btnBannerSetup" class="primary-btn inline" type="button">Download &amp; Setup</button>
+        <button id="btnBannerSetup" class="primary-btn inline" type="button">Fix / Setup</button>
       </div>
 
       <div class="content-head">
@@ -196,98 +258,151 @@
           <h1>Library</h1>
           <span id="libraryMeta" class="muted">0 videos · 0 clips</span>
         </div>
-        <div class="filter-tabs" id="filterTabs">
-          <button class="tab active" data-filter="all" type="button">All</button>
-          <button class="tab" data-filter="active" type="button">Active</button>
-          <button class="tab" data-filter="ready" type="button">Ready</button>
-          <button class="tab" data-filter="failed" type="button">Failed</button>
+        <div class="library-controls">
+          <input id="librarySearch" class="lib-search" type="search" placeholder="Search games, videos, or clips…" autocomplete="off" />
+          <div class="filter-tabs" id="filterTabs">
+            <button class="tab active" data-filter="all" type="button">All</button>
+            <button class="tab" data-filter="active" type="button">Active</button>
+            <button class="tab" data-filter="ready" type="button">Ready</button>
+            <button class="tab" data-filter="failed" type="button">Failed</button>
+          </div>
         </div>
       </div>
+      <div id="folderStrip" class="folder-strip hidden" aria-label="Filter by game or folder"></div>
       <div id="jobsList" class="jobs-list"></div>
     </section>
   </main>
 
-  <!-- Settings Modal -->
+  <!-- Professional Responsive Settings Modal -->
   <div id="settingsModal" class="modal hidden" role="dialog" aria-modal="true">
-    <div class="modal-card">
+    <div class="modal-card modal-lg">
       <div class="modal-head">
-        <h2>App Settings <span id="appVersionBadge" class="version-badge">v2.1.2</span></h2>
+        <div>
+          <h2>Settings <span id="appVersionBadge" class="version-badge">v1.0.0</span></h2>
+          <p class="modal-sub">Configure AI moment detection, transcription speed, GPU acceleration, and storage.</p>
+        </div>
         <button class="icon-btn" data-close="settingsModal" type="button">×</button>
       </div>
-      <div class="form-grid">
-        <label>AI moment engine
-          <select id="stProvider">
-            <option value="">Auto</option>
-            <option value="ollama">Local Ollama</option>
-            <option value="gemini">Gemini API</option>
-            <option value="claude">Claude API</option>
-            <option value="none">Heuristic (No AI)</option>
-          </select>
-        </label>
-        <label>Whisper model
-          <select id="stWhisperModel">
-            <option value="tiny.en">tiny.en (fastest)</option>
-            <option value="base.en">base.en</option>
-            <option value="distil-small.en">distil-small.en (default)</option>
-            <option value="small.en">small.en</option>
-            <option value="distil-medium.en">distil-medium.en</option>
-            <option value="medium.en">medium.en</option>
-            <option value="large-v3-turbo">large-v3-turbo</option>
-          </select>
-        </label>
-        <label>Whisper device
-          <select id="stWhisperDevice">
-            <option value="auto">Auto</option>
-            <option value="cpu">CPU</option>
-            <option value="cuda">CUDA (NVIDIA)</option>
-          </select>
-        </label>
-        <label>Beam size
-          <select id="stBeam">
-            <option value="1">1 (Fastest)</option>
-            <option value="2">2</option>
-            <option value="3">3</option>
-            <option value="5">5 (Accurate)</option>
-          </select>
-        </label>
-        <label class="full">Ollama model
-          <input id="stOllamaModel" type="text" placeholder="qwen3.5:4b" />
-        </label>
-        <label>Gemini API key
-          <div class="inline-field">
-            <input id="stGeminiKey" type="password" placeholder="Leave blank to keep" />
-            <button id="btnClearGemini" class="ghost-btn" type="button">Clear</button>
-          </div>
-        </label>
-        <label>Claude API key
-          <div class="inline-field">
-            <input id="stClaudeKey" type="password" placeholder="Leave blank to keep" />
-            <button id="btnClearClaude" class="ghost-btn" type="button">Clear</button>
-          </div>
-        </label>
+
+      <div class="settings-tabs" role="tablist">
+        <button class="st-tab active" data-st-tab="general" type="button">AI &amp; Engine</button>
+        <button class="st-tab" data-st-tab="whisper" type="button">Transcription &amp; GPU</button>
+        <button class="st-tab" data-st-tab="keys" type="button">Cloud Keys &amp; Storage</button>
       </div>
-      <div id="gpuStatusLine" class="info-box">Checking hardware…</div>
-      <div class="info-row">
-        <span id="dataDirLabel" class="muted mono"></span>
-        <button id="btnOpenDataDir" class="ghost-btn" type="button">Open folder</button>
+
+      <div class="st-panel" data-st-panel="general">
+        <div class="form-grid">
+          <label class="full">Active moment detection engine
+            <select id="stProvider">
+              <option value="">Auto (Gemini → Claude → Ollama)</option>
+              <option value="ollama">Local Ollama (Private &amp; offline)</option>
+              <option value="gemini">Google Gemini API</option>
+              <option value="claude">Anthropic Claude API</option>
+              <option value="none">Heuristic (No AI)</option>
+            </select>
+          </label>
+          <label class="full">Local Ollama model tag
+            <input id="stOllamaModel" type="text" placeholder="qwen3.5:4b" />
+          </label>
+        </div>
+        <div class="setting-status-row">
+          <div>
+            <strong>Ollama server</strong>
+            <div class="muted" id="stOllamaDetail">Checking status…</div>
+          </div>
+          <div class="inline-field">
+            <span class="state-pill" id="stOllamaPill">…</span>
+            <button id="btnStartOllamaSettings" class="ghost-btn hidden" type="button">Start Ollama</button>
+          </div>
+        </div>
       </div>
+
+      <div class="st-panel hidden" data-st-panel="whisper">
+        <div class="form-grid">
+          <label>English Whisper model
+            <select id="stWhisperModel">
+              <option value="tiny.en">tiny.en — fastest, lightest</option>
+              <option value="base.en">base.en — fast, good</option>
+              <option value="distil-small.en">distil-small.en — balanced (default)</option>
+              <option value="small.en">small.en — accurate</option>
+              <option value="distil-medium.en">distil-medium.en — fast &amp; sharp</option>
+              <option value="medium.en">medium.en — highest accuracy</option>
+              <option value="large-v3-turbo">large-v3-turbo — best on GPU</option>
+            </select>
+          </label>
+          <label>Compute device
+            <select id="stWhisperDevice">
+              <option value="auto">Auto (prefer CUDA GPU)</option>
+              <option value="cpu">CPU (int8)</option>
+              <option value="cuda">NVIDIA CUDA (int8_float16)</option>
+            </select>
+          </label>
+          <label class="full">Decoding beam size
+            <select id="stBeam">
+              <option value="1">1 — Fastest (recommended)</option>
+              <option value="2">2 — Balanced</option>
+              <option value="3">3 — Slightly more accurate</option>
+              <option value="5">5 — Max accuracy (slower)</option>
+            </select>
+          </label>
+        </div>
+        <div class="setting-status-row">
+          <div>
+            <strong>GPU &amp; runtime acceleration</strong>
+            <div class="muted" id="gpuStatusLine">Detecting hardware…</div>
+          </div>
+          <div class="inline-field">
+            <span class="state-pill" id="gpuPill">…</span>
+            <button id="btnInstallCudaSettings" class="ghost-btn hidden" type="button">Install CUDA 12</button>
+          </div>
+        </div>
+      </div>
+
+      <div class="st-panel hidden" data-st-panel="keys">
+        <div class="form-grid">
+          <label class="full">
+            <span class="label-row">Gemini API key <span class="state-pill" id="geminiKeyPill">Not set</span></span>
+            <div class="inline-field">
+              <input id="stGeminiKey" type="password" placeholder="Paste key or leave blank to keep" />
+              <button id="btnClearGemini" class="ghost-btn" type="button">Clear</button>
+            </div>
+          </label>
+          <label class="full">
+            <span class="label-row">Claude API key <span class="state-pill" id="claudeKeyPill">Not set</span></span>
+            <div class="inline-field">
+              <input id="stClaudeKey" type="password" placeholder="Paste key or leave blank to keep" />
+              <button id="btnClearClaude" class="ghost-btn" type="button">Clear</button>
+            </div>
+          </label>
+        </div>
+        <div class="setting-status-row">
+          <div style="min-width:0;">
+            <strong>Data &amp; models folder</strong>
+            <div id="dataDirLabel" class="muted mono ellipsis"></div>
+          </div>
+          <button id="btnOpenDataDir" class="ghost-btn" type="button">Open folder</button>
+        </div>
+      </div>
+
       <div class="modal-foot">
         <button id="btnOpenSetup" class="ghost-btn" type="button">System setup</button>
         <div class="spacer"></div>
         <button class="ghost-btn" data-close="settingsModal" type="button">Close</button>
-        <button id="btnSaveSettings" class="primary-btn inline" type="button">Save</button>
+        <button id="btnSaveSettings" class="primary-btn inline" type="button">Save changes</button>
       </div>
     </div>
   </div>
 
-  <!-- First-run System Setup Modal -->
+  <!-- First-run / Actionable System Setup Modal -->
   <div id="setupModal" class="modal hidden" role="dialog" aria-modal="true">
-    <div class="modal-card">
+    <div class="modal-card modal-lg">
       <div class="modal-head">
-        <h2>System Setup</h2>
+        <div>
+          <h2>System Setup</h2>
+          <p class="modal-sub">Start services or download missing models right here—no terminal needed.</p>
+        </div>
         <button class="icon-btn" data-close="setupModal" type="button">×</button>
       </div>
-      <p class="modal-sub">ClipHell downloads everything it needs locally so your videos stay private and run fast.</p>
       <div id="setupChecks" class="checks-list"></div>
       <div id="setupProgressWrap" class="hidden">
         <div class="progress-bar lg"><div id="setupProgressBar" class="progress-fill" style="width:0%"></div></div>
@@ -345,6 +460,10 @@
         <h2>Edit Thumbnail</h2>
         <button class="icon-btn" data-close="thumbModal" type="button">×</button>
       </div>
+      <div class="thumb-preview-wrap">
+        <img id="thPreviewImg" class="thumb-preview-img hidden" alt="Thumbnail preview" />
+        <div id="thPreviewEmpty" class="muted">No thumbnail rendered yet. Click Regenerate to create one.</div>
+      </div>
       <div class="form-grid">
         <label class="full">Headline
           <input id="thHeadline" type="text" />
@@ -363,8 +482,14 @@
             <option value="top">Top</option>
           </select>
         </label>
+        <label class="full">
+          <span class="label-row">Frame time <span id="thTimeLabel" class="mono">Auto</span></span>
+          <input id="thAtTime" type="range" min="0" max="60" step="0.2" value="0" />
+        </label>
       </div>
       <div class="modal-foot">
+        <button id="thAutoTime" class="ghost-btn" type="button">Auto frame</button>
+        <div class="spacer"></div>
         <button class="ghost-btn" data-close="thumbModal" type="button">Cancel</button>
         <button id="btnRenderThumb" class="primary-btn inline" type="button">Regenerate</button>
       </div>
@@ -410,6 +535,14 @@
         <button class="icon-btn" data-close="publishModal" type="button">×</button>
       </div>
       <div id="publishStatusBox" class="info-box">Checking YouTube connection…</div>
+      <div id="ytGuideBox" class="info-box hidden">
+        <strong>One-time setup to enable direct YouTube upload:</strong>
+        <ol class="guide-list">
+          <li>Create a Google Cloud OAuth 2.0 Web Client with redirect URI <code class="mono">http://127.0.0.1:8765/</code>.</li>
+          <li>Enable <em>YouTube Data API v3</em> in your Google Cloud project.</li>
+          <li>Add <code>YOUTUBE_CLIENT_ID</code> and <code>YOUTUBE_CLIENT_SECRET</code> to ClipHell's <code>.env</code> file and restart.</li>
+        </ol>
+      </div>
       <div class="form-grid">
         <label class="full">Title
           <input id="pubTitle" type="text" />
@@ -437,6 +570,165 @@
     </div>
   </div>
 
+  <!-- Re-run Job Modal -->
+  <div id="rerunModal" class="modal hidden" role="dialog" aria-modal="true" aria-label="Re-run job">
+    <div class="modal-card modal-lg">
+      <div class="modal-head">
+        <div>
+          <h2>Re-run Job</h2>
+          <p id="rrJobTitle" class="modal-sub" style="overflow-wrap:anywhere;"></p>
+        </div>
+        <button class="icon-btn" data-close="rerunModal" type="button" aria-label="Close">×</button>
+      </div>
+      <div class="rr-badges">
+        <span class="state-pill ok">Video cached · no re-download</span>
+        <span id="rrTranscriptBadge" class="state-pill ok">Transcript cached</span>
+        <div class="spacer"></div>
+        <button id="btnRrLoadOrig" class="ghost-btn xs" type="button">Job's original</button>
+        <button id="btnRrLoadSidebar" class="ghost-btn xs" type="button">Use sidebar settings</button>
+      </div>
+      <div class="form-grid">
+        <label>Clips
+          <select id="rrClipCount">
+            <option value="1">1</option>
+            <option value="3">3</option>
+            <option value="5">5</option>
+            <option value="8">8</option>
+          </select>
+        </label>
+        <label>Length
+          <select id="rrLength">
+            <option value="15-30">15–30s</option>
+            <option value="30-60">30–60s</option>
+            <option value="45-60">45–60s</option>
+            <option value="60-90">60–90s</option>
+          </select>
+        </label>
+        <label>Aspect Ratio
+          <select id="rrAspect">
+            <option value="9:16">9:16 (Shorts / Reels)</option>
+            <option value="1:1">1:1 (Square)</option>
+            <option value="16:9">16:9 (Landscape)</option>
+          </select>
+        </label>
+        <label>Framing
+          <select id="rrLayout">
+            <option value="auto">Auto (Smart fit)</option>
+            <option value="split_70_30">Streamer 70/30 (70% Game · 30% Cam)</option>
+            <option value="cam_top_30_70">Split 30/70 (30% Cam · 70% Game)</option>
+            <option value="split_40_60">Split 40/60 (40% Cam · 60% Game)</option>
+            <option value="split_50_50">Streamer 50/50 (50% Game · 50% Cam)</option>
+            <option value="cam_top_50_50">Cam Top 50/50 (50% Cam · 50% Game)</option>
+            <option value="fill">Fill Speaker (Track speaker)</option>
+            <option value="podcast">Podcast (Two speakers)</option>
+            <option value="fit">Fit (Whole frame)</option>
+          </select>
+        </label>
+        <label class="full">Caption Style
+          <select id="rrStyle">
+            <option value="yellow">Bold Yellow</option>
+            <option value="green">Green Pop</option>
+            <option value="beast">Comic</option>
+            <option value="anton">Impact</option>
+            <option value="bebas">Tall</option>
+            <option value="clean">Clean White</option>
+            <option value="reveal">Build-up</option>
+          </select>
+        </label>
+        <label class="full">Folder / Game (optional)
+          <input id="rrFolder" type="text" list="folderOptions" maxlength="40" placeholder="e.g. God of War, Valorant, Podcast" autocomplete="off" />
+        </label>
+        <label class="full">Topic focus (optional)
+          <input id="rrPrompt" type="text" placeholder="e.g. clutch plays, funniest reactions, boss fight…" />
+        </label>
+        <label>Start time (sec, optional)
+          <input id="rrStart" type="number" min="0" step="1" placeholder="Auto" />
+        </label>
+        <label>End time (sec, optional)
+          <input id="rrEnd" type="number" min="0" step="1" placeholder="Auto" />
+        </label>
+      </div>
+      <div class="rr-toggles">
+        <label class="rr-chk"><input id="rrHook" type="checkbox" /> Opening hook</label>
+        <label class="rr-chk"><input id="rrHighlight" type="checkbox" /> Highlight keywords</label>
+        <label class="rr-chk"><input id="rrEmoji" type="checkbox" /> Keyword emojis</label>
+        <label class="rr-chk"><input id="rrTrim" type="checkbox" /> Trim pauses &amp; fillers</label>
+        <label class="rr-chk"><input id="rrThumb" type="checkbox" /> Gameplay thumbnails</label>
+      </div>
+      <div class="rr-extra-box">
+        <label class="rr-chk strong"><input id="rrFreshTx" type="checkbox" /> Re-transcribe audio with Whisper <span class="muted">(fixes noisy YouTube captions)</span></label>
+        <label class="rr-chk strong"><input id="rrKeepOld" type="checkbox" /> Save as new job <span class="muted">(keep old clips for side-by-side compare)</span></label>
+      </div>
+      <div class="modal-foot">
+        <button class="ghost-btn" data-close="rerunModal" type="button">Cancel</button>
+        <div class="spacer"></div>
+        <button id="btnConfirmRerun" class="primary-btn inline" type="button">Re-run Job</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Live Watch Theater Modal -->
+  <div id="watchModal" class="modal hidden" role="dialog" aria-modal="true" aria-label="Live clip preview">
+    <div class="modal-card watch-card">
+      <div class="modal-head">
+        <div style="min-width:0;">
+          <div class="clip-meta" style="margin-bottom:4px;">
+            <span class="clip-rank" id="wRank">#1</span>
+            <span class="clip-pill" id="wDur">30s</span>
+            <span class="clip-pill" id="wLayout">split_70_30</span>
+            <span class="clip-pill" id="wScore">82</span>
+          </div>
+          <h2 id="wTitle" style="font-size:16px;margin:0;overflow-wrap:anywhere;">Clip Preview</h2>
+        </div>
+        <button class="icon-btn" data-close="watchModal" type="button" aria-label="Close player">×</button>
+      </div>
+      <div class="watch-stage">
+        <button id="btnWatchPrev" class="watch-nav prev" type="button" title="Previous clip (←)">‹</button>
+        <video id="watchVideo" controls autoplay playsinline loop></video>
+        <button id="btnWatchNext" class="watch-nav next" type="button" title="Next clip (→)">›</button>
+      </div>
+      <div class="watch-meta">
+        <p id="wHook" class="clip-hook hidden"><span>Hook</span><b></b></p>
+        <p id="wReason" class="clip-desc"></p>
+      </div>
+      <div class="modal-foot">
+        <label class="watch-loop"><input id="wLoopToggle" type="checkbox" checked /> Loop</label>
+        <span class="muted" style="font-size:11px;">Space play/pause · ←/→ switch · Esc close</span>
+        <div class="spacer"></div>
+        <button id="btnWatchEdit" class="ghost-btn" type="button">Edit</button>
+        <button id="btnWatchThumb" class="ghost-btn" type="button">Thumbnail</button>
+        <button id="btnWatchDownload" class="primary-btn inline" type="button">Download</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Move / Assign Folder Modal -->
+  <div id="folderModal" class="modal hidden" role="dialog" aria-modal="true" aria-label="Organize job folder">
+    <div class="modal-card">
+      <div class="modal-head">
+        <div>
+          <h2>Move to Folder / Game</h2>
+          <p id="fmJobTitle" class="modal-sub" style="overflow-wrap:anywhere;"></p>
+        </div>
+        <button class="icon-btn" data-close="folderModal" type="button" aria-label="Close">×</button>
+      </div>
+      <label class="acc-label">Folder or game name
+        <input id="fmInput" type="text" list="folderOptions" maxlength="40" placeholder="e.g. Valorant, GTA V, Podcast" autocomplete="off" />
+      </label>
+      <div id="fmQuickWrap" class="hidden">
+        <div class="group-label" style="margin-bottom:6px;">Existing folders</div>
+        <div id="fmQuickChips" class="preset-grid"></div>
+      </div>
+      <div class="modal-foot">
+        <button id="btnFmClear" class="ghost-btn" type="button">Remove folder</button>
+        <div class="spacer"></div>
+        <button class="ghost-btn" data-close="folderModal" type="button">Cancel</button>
+        <button id="btnFmSave" class="primary-btn inline" type="button">Save</button>
+      </div>
+    </div>
+  </div>
+
+  <div id="toastWrap" class="toast-wrap" aria-live="polite"></div>
   <script src="/static/app.js"></script>
 </body>
 </html>

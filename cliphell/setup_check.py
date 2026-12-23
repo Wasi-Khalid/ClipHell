@@ -176,16 +176,45 @@ def check_environment() -> dict:
     }
 
 
+def download_with_progress(
+    url: str,
+    dest: Path,
+    *,
+    label: str,
+    pct_start: int,
+    pct_end: int,
+    step_name: str = "download",
+) -> Path:
+    """Stream-download a file reporting live MB and percentage progress."""
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    with requests.get(url, stream=True, timeout=60) as resp:
+        resp.raise_for_status()
+        total = int(resp.headers.get("content-length") or 0)
+        done = 0
+        with dest.open("wb") as fh:
+            for chunk in resp.iter_content(chunk_size=1024 * 256):
+                if not chunk:
+                    continue
+                fh.write(chunk)
+                done += len(chunk)
+                if total > 0:
+                    frac = min(1.0, done / total)
+                    pct = int(pct_start + (pct_end - pct_start) * frac)
+                    msg = f"{label} ({done / 1e6:.1f} / {total / 1e6:.1f} MB)"
+                else:
+                    pct = pct_start
+                    msg = f"{label} ({done / 1e6:.1f} MB)"
+                _update_task(step=step_name, progress=pct, message=msg)
+    return dest
+
+
 def _download_cuda_runtime_windows() -> None:
-    """Download official win_amd64 CUDA 12 wheels from PyPI and extract DLLs."""
+    """Download official win_amd64 CUDA 12 wheels from PyPI with live progress and extract DLLs."""
     config.CUDA_BIN_DIR.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory() as tmp:
         for idx, pkg in enumerate(CUDA_WHEEL_PACKAGES):
-            _update_task(
-                step="cuda",
-                progress=10 + idx * 25,
-                message=f"Downloading {pkg} runtime wheel…",
-            )
+            p_start = 10 + idx * 22
+            p_end = p_start + 20
             meta = requests.get(f"https://pypi.org/pypi/{pkg}/json", timeout=30).json()
             wheel_url: Optional[str] = None
             for file_info in meta.get("urls", []):
@@ -196,7 +225,14 @@ def _download_cuda_runtime_windows() -> None:
             if not wheel_url:
                 raise RuntimeError(f"Could not locate win_amd64 wheel for {pkg}")
             whl_path = Path(tmp) / f"{pkg}.whl"
-            urllib.request.urlretrieve(wheel_url, str(whl_path))
+            download_with_progress(
+                wheel_url,
+                whl_path,
+                label=f"Downloading {pkg}",
+                pct_start=p_start,
+                pct_end=p_end,
+                step_name="cuda",
+            )
             with zipfile.ZipFile(whl_path, "r") as zf:
                 for member in zf.namelist():
                     if member.lower().endswith(".dll"):
@@ -231,6 +267,17 @@ def _ensure_ollama_running(ollama_url: str, timeout: float = 15.0) -> bool:
             return True
         time.sleep(0.5)
     return False
+
+
+def start_ollama_service() -> dict:
+    settings = config.load_runtime_settings()
+    if not config.find_ollama_binary():
+        return {"ok": False, "detail": "Ollama is not installed yet."}
+    started = _ensure_ollama_running(settings.ollama_url, timeout=15.0)
+    return {
+        "ok": started,
+        "detail": "Ollama started" if started else "Could not start Ollama server.",
+    }
 
 
 def _install_ollama_binary() -> None:

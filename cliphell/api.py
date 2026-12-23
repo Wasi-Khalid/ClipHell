@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import io
 import json
+import os
 import re
 import shutil
 import threading
@@ -19,13 +20,15 @@ from fastapi.responses import FileResponse, JSONResponse, RedirectResponse, Resp
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
-from . import cancel, config, reframing, selector, setup_check, source, thumbnails, youtube
+from . import audio_peaks, cancel, config, reframing, selector, setup_check, source, thumbnails, youtube
 from .trim import TimedWord
 
 app = FastAPI(title="ClipHell", version=config.APP_VERSION)
 _executor = ThreadPoolExecutor(max_workers=2, thread_name_prefix="cliphell-job")
 _jobs_lock = threading.Lock()
 _jobs_cache: dict[str, dict] = {}
+_deleted_jobs: set[str] = set()
+_active_edits: set[str] = set()
 _JOB_ID_RE = re.compile(r"^[a-f0-9]{10}$")
 
 
@@ -33,8 +36,19 @@ def _is_loopback_host(host: str) -> bool:
     return host in ("127.0.0.1", "localhost", "::1", "[::1]", "testserver")
 
 
+def _parse_host_header(raw_host: str) -> str:
+    h = (raw_host or "").strip().lower()
+    if h.startswith("["):
+        end = h.find("]")
+        return h[: end + 1] if end != -1 else h
+    return h.rsplit(":", 1)[0] if h.count(":") == 1 else h
+
+
 @app.middleware("http")
 async def enforce_same_origin(request: Request, call_next):
+    host = _parse_host_header(request.headers.get("host", ""))
+    if host and not _is_loopback_host(host):
+        return JSONResponse({"detail": "Invalid Host header"}, status_code=403)
     if request.url.path.startswith("/api/"):
         origin = request.headers.get("origin")
         if origin:
@@ -43,34 +57,73 @@ async def enforce_same_origin(request: Request, call_next):
             orig_host = (parsed_origin.hostname or "").lower()
             if orig_host and orig_host != req_host:
                 return JSONResponse({"detail": "Cross-origin request blocked"}, status_code=403)
-    return await call_next(request)
+    resp = await call_next(request)
+    if request.url.path.startswith("/static/") and request.url.path.endswith((".js", ".css")):
+        resp.headers["Cache-Control"] = "no-store, no-cache, must-revalidate, max-age=0"
+    return resp
 
 
 def _job_dir(job_id: str) -> Path:
     if not _JOB_ID_RE.match(job_id):
         raise HTTPException(status_code=400, detail="Invalid job ID")
-    return config.JOBS_DIR / job_id
+    root = os.path.realpath(config.JOBS_DIR)
+    resolved = os.path.realpath(os.path.join(root, job_id))
+    if not resolved.startswith(root + os.sep):
+        raise HTTPException(status_code=400, detail="Invalid job ID")
+    return Path(resolved)
 
 
-def _save_job(job: dict) -> None:
+def _save_job(job: dict) -> bool:
     jid = job["id"]
+    with _jobs_lock:
+        if jid in _deleted_jobs:
+            return False
+        _jobs_cache[jid] = dict(job)
+        snapshot = json.dumps(job, indent=2)
     jdir = config.JOBS_DIR / jid
     jdir.mkdir(parents=True, exist_ok=True)
     with _jobs_lock:
-        _jobs_cache[jid] = dict(job)
-    (jdir / "job.json").write_text(json.dumps(job, indent=2), encoding="utf-8")
+        if jid in _deleted_jobs:
+            return False
+        tmp = jdir / "job.json.tmp"
+        tmp.write_text(snapshot, encoding="utf-8")
+        os.replace(tmp, jdir / "job.json")
+    return True
+
+
+def _find_cached_source(job: dict, jdir: Path) -> Optional[Path]:
+    raw = str(job.get("source_path") or "").strip()
+    if raw:
+        p = Path(raw)
+        if p.is_file():
+            return p
+    for cand in jdir.glob("source.*"):
+        if cand.is_file() and cand.suffix.lower() in (".mp4", ".mkv", ".webm", ".mov", ".m4v"):
+            return cand
+    return None
+
+
+def _decorate_job(job: dict) -> dict:
+    out = dict(job)
+    jid = str(out.get("id") or "")
+    jdir = config.JOBS_DIR / jid
+    out["can_rerun"] = bool(jid and _find_cached_source(out, jdir) is not None)
+    out["has_transcript"] = bool(jid and (jdir / "transcript.json").is_file())
+    return out
 
 
 def _load_all_jobs() -> list[dict]:
     with _jobs_lock:
         for meta in config.JOBS_DIR.glob("*/job.json"):
             jid = meta.parent.name
+            if jid in _deleted_jobs:
+                continue
             if jid not in _jobs_cache and _JOB_ID_RE.match(jid):
                 try:
                     _jobs_cache[jid] = json.loads(meta.read_text(encoding="utf-8"))
                 except Exception:
                     continue
-        items = list(_jobs_cache.values())
+        items = [_decorate_job(j) for jid, j in _jobs_cache.items() if jid not in _deleted_jobs]
     return sorted(items, key=lambda j: j.get("created_at", 0), reverse=True)
 
 
@@ -78,15 +131,32 @@ def _get_job_or_404(job_id: str) -> dict:
     if not _JOB_ID_RE.match(job_id):
         raise HTTPException(status_code=400, detail="Invalid job ID")
     with _jobs_lock:
+        if job_id in _deleted_jobs:
+            raise HTTPException(status_code=404, detail="Job not found")
         if job_id in _jobs_cache:
-            return dict(_jobs_cache[job_id])
+            return _decorate_job(_jobs_cache[job_id])
     meta = config.JOBS_DIR / job_id / "job.json"
     if not meta.is_file():
         raise HTTPException(status_code=404, detail="Job not found")
     data = json.loads(meta.read_text(encoding="utf-8"))
     with _jobs_lock:
+        if job_id in _deleted_jobs:
+            raise HTTPException(status_code=404, detail="Job not found")
         _jobs_cache[job_id] = data
-    return dict(data)
+    return _decorate_job(data)
+
+
+def _clean_cached_words(words: list[TimedWord]) -> list[TimedWord]:
+    cleaned: list[TimedWord] = []
+    for w in words:
+        tok = source.clean_caption_text(w.text)
+        if not tok:
+            continue
+        parts = tok.split()
+        span = max(0.04, (w.end - w.start) / len(parts))
+        for i, part in enumerate(parts):
+            cleaned.append(TimedWord(part, round(w.start + i * span, 3), round(w.start + (i + 1) * span, 3)))
+    return cleaned
 
 
 def _load_words(job_id: str) -> list[TimedWord]:
@@ -105,6 +175,10 @@ def _save_words(job_id: str, words: list[TimedWord]) -> None:
 
 # ---------- Pydantic Models ----------
 
+def _normalize_folder(raw: Optional[str]) -> str:
+    return " ".join(str(raw or "").split())[:40]
+
+
 class JobCreateRequest(BaseModel):
     url: str
     clip_count: int = Field(default=3, ge=1, le=12)
@@ -114,6 +188,7 @@ class JobCreateRequest(BaseModel):
     layout: str = "auto"
     hook: bool = True
     prompt: str = ""
+    folder: str = ""
     start_time: Optional[float] = None
     end_time: Optional[float] = None
     aspect: str = "9:16"
@@ -121,6 +196,17 @@ class JobCreateRequest(BaseModel):
     highlight_keywords: bool = True
     emoji: bool = False
     thumbnail: bool = True
+
+
+class JobUpdateRequest(BaseModel):
+    folder: Optional[str] = None
+
+
+class JobRerunRequest(BaseModel):
+    options: dict = Field(default_factory=dict)
+    folder: Optional[str] = None
+    fresh_transcript: bool = False
+    keep_old_clips: bool = False
 
 
 class ClipEditRequest(BaseModel):
@@ -172,36 +258,180 @@ class PublishClipRequest(BaseModel):
     clip_video: Optional[str] = None
 
 
+def classify_error(exc: BaseException) -> tuple[str, str]:
+    """Return (error_code, friendly_user_message) for pipeline failures."""
+    if isinstance(exc, cancel.JobCancelledError):
+        return "cancelled", "Job cancelled by user."
+    if isinstance(exc, source.YouTubeAuthRequiredError):
+        return (
+            "youtube_auth",
+            "YouTube wants to confirm you're not a bot. Sign in to YouTube or add cookies and retry.",
+        )
+    raw = str(exc or "").strip()
+    low = raw.lower()
+    if "cublas64_12.dll" in low or "cudnn" in low:
+        return (
+            "cuda_missing",
+            "NVIDIA CUDA 12 runtime is missing. Open System Setup and click Install CUDA 12, then retry.",
+        )
+    if "libass" in low or "no option name near" in low:
+        return (
+            "ffmpeg_missing",
+            "ffmpeg is missing libass caption support. Re-install ffmpeg-full or restart ClipHell.",
+        )
+    if "ffmpeg" in low and "no such file" in low:
+        return "ffmpeg_missing", "ffmpeg was not found. Open System Setup to check required tools."
+    if "timed out" in low or "connectionerror" in low or "name or service not known" in low:
+        return "network", "Network connection failed while fetching video or AI model. Check internet and retry."
+    if "private video" in low or "video unavailable" in low:
+        return "unavailable", "This YouTube video is private, removed, or unavailable."
+    if "exceeds maximum duration" in low:
+        return "too_long", raw
+    return "error", (raw[:420] or "Something went wrong while processing this video.")
+
+
+def pad_clip_bounds(
+    clip_start: float,
+    clip_end: float,
+    words: list[TimedWord],
+    duration: float,
+    range_start: Optional[float] = None,
+    range_end: Optional[float] = None,
+) -> tuple[float, float]:
+    """Pad clip start/end subtly so opening words and trailing reactions land naturally."""
+    start = max(0.0, clip_start - 0.15)
+    nxt = next((w.start for w in words if w.start >= clip_end - 0.05), None)
+    tail = 1.5 if nxt is None else max(0.3, min(1.5, nxt - clip_end - 0.1))
+    end = clip_end + tail
+    if duration > 0:
+        end = min(end, duration)
+    if range_start is not None:
+        start = max(start, range_start)
+    if range_end is not None:
+        end = min(end, range_end)
+    if end <= start:
+        return round(clip_start, 3), round(clip_end, 3)
+    return round(start, 3), round(end, 3)
+
+
+def retime_edited_caption_words(
+    spoken: list[TimedWord],
+    start: float,
+    end: float,
+    edited_text: str,
+) -> list[TimedWord]:
+    """Re-sync edited caption words to the spoken span (exact timestamps when count matches)."""
+    tokens = [t for t in edited_text.split() if t]
+    if not tokens:
+        return []
+    in_span = [w for w in spoken if w.end > start and w.start < end]
+    if len(tokens) == len(in_span):
+        return [TimedWord(t, w.start, w.end) for t, w in zip(tokens, in_span)]
+    span_a = max(start, in_span[0].start) if in_span else start
+    span_b = min(end, in_span[-1].end) if in_span else end
+    if span_b <= span_a:
+        span_a, span_b = start, max(start + 0.5, end)
+    weights = [len(t) + 1 for t in tokens]
+    total_w = sum(weights)
+    cursor = span_a
+    out: list[TimedWord] = []
+    for tok, wt in zip(tokens, weights):
+        nxt = cursor + (span_b - span_a) * wt / total_w
+        out.append(TimedWord(tok, round(cursor, 3), round(max(cursor + 0.05, nxt), 3)))
+        cursor = nxt
+    return out
+
+
 # ---------- Pipeline Worker ----------
 
-def _execute_job(job_id: str, opts: dict, local_path: Optional[Path] = None) -> None:
+def _execute_job(
+    job_id: str,
+    opts: dict,
+    local_path: Optional[Path] = None,
+    *,
+    rerun_source: Optional[Path] = None,
+    fresh_transcript: bool = False,
+) -> None:
     token = cancel.bind_job(job_id)
     jdir = config.JOBS_DIR / job_id
-    job = _get_job_or_404(job_id)
+    with _jobs_lock:
+        if job_id in _deleted_jobs:
+            cancel.unbind_job(token, job_id)
+            return
+    try:
+        job = _get_job_or_404(job_id)
+    except HTTPException:
+        cancel.unbind_job(token, job_id)
+        return
 
-    def _prog(pct: float, msg: str) -> None:
+    def _is_stopped() -> bool:
+        if cancel.is_cancelled(job_id):
+            return True
+        with _jobs_lock:
+            return job_id in _deleted_jobs
+
+    def _prog(pct: float, msg: str, step: Optional[int] = None, detail: Optional[str] = None) -> None:
+        if _is_stopped():
+            raise cancel.JobCancelledError(f"Job {job_id} was cancelled")
         job["progress"] = int(max(0, min(100, pct * 100)))
         job["message"] = msg
+        if detail is not None:
+            job["detail"] = detail
+        if step is not None:
+            job["step"] = step
+        elif job["progress"] < 50:
+            job["step"] = 1
+        elif job["progress"] < 55:
+            job["step"] = 2
+        else:
+            job["step"] = 3
         job["updated_at"] = time.time()
         _save_job(job)
 
     try:
         job["status"] = "running"
-        _prog(0.05, "Preparing media source…")
-
-        if local_path is not None:
+        if rerun_source is not None:
+            _prog(0.18, "Using cached video", step=1, detail="Skipped download")
+            duration, _w, _h = source.probe_media(rerun_source)
+            cached_words = [] if fresh_transcript else _clean_cached_words(_load_words(job_id))
+            if cached_words:
+                words = cached_words
+                origin = str(job.get("transcript_origin") or "cached")
+                _prog(0.45, "Loaded clean transcript", step=1, detail=f"{len(words)} words ready")
+            else:
+                _prog(0.24, "Re-transcribing audio with Whisper", step=1, detail="Running English Whisper")
+                words = source.transcribe_english_whisper(rerun_source, jdir, _prog)
+                origin = "whisper" if words else "none"
+            media = source.MediaSource(
+                video_path=rerun_source,
+                title=str(job.get("title") or rerun_source.stem),
+                duration=duration or float(job.get("duration") or 0.0),
+                language="en",
+                words=words,
+                transcript_origin=origin,
+            )
+        elif local_path is not None:
+            _prog(0.03, "Preparing your video", step=1, detail="Loading local file")
             media = source.load_local_source(local_path, jdir, title=opts.get("title"), progress_cb=_prog)
         else:
+            _prog(0.03, "Reading video details", step=1, detail="Fetching video")
             media = source.download_youtube_source(opts["url"], jdir, progress_cb=_prog)
 
         job["title"] = media.title
         job["duration"] = round(media.duration, 2)
         job["source_path"] = str(media.video_path)
         job["transcript_origin"] = media.transcript_origin
+        job["selection"] = config.resolve_ai_provider() or "heuristic"
         _save_words(job_id, media.words)
-        _prog(0.50, "Selecting best moments…")
+        _prog(0.49, "Scanning audio excitement peaks", step=2, detail="Detecting loud reactions & hype moments")
+        try:
+            peaks = audio_peaks.analyze_audio_peaks(media.video_path)
+        except Exception:
+            peaks = []
+        job["audio_peaks"] = len(peaks)
+        _prog(0.51, "Finding the best moments", step=2, detail="Analyzing transcript & audio peaks")
 
-        picks = selector.select_clips(
+        picks, actual_method, pick_warning = selector.select_clips_with_meta(
             media.words,
             clip_count=opts["clip_count"],
             min_len=opts["min_len"],
@@ -209,7 +439,12 @@ def _execute_job(job_id: str, opts: dict, local_path: Optional[Path] = None) -> 
             prompt=opts.get("prompt", ""),
             start_time=opts.get("start_time"),
             end_time=opts.get("end_time"),
+            title=media.title,
+            audio_peaks=peaks,
         )
+        job["selection"] = actual_method
+        job["warning"] = pick_warning
+        _save_job(job)
         if not picks:
             end_t = min(media.duration, opts["max_len"])
             picks = [selector.ClipCandidate(
@@ -227,13 +462,26 @@ def _execute_job(job_id: str, opts: dict, local_path: Optional[Path] = None) -> 
         total = len(picks)
         for idx, pick in enumerate(picks):
             cancel.raise_if_cancelled()
-            _prog(0.55 + 0.40 * (idx / max(1, total)), f"Rendering clip {idx + 1} of {total}…")
+            _prog(
+                0.55 + 0.40 * (idx / max(1, total)),
+                f"Creating clip {idx + 1} of {total}",
+                step=3,
+                detail="Reframing, captions & thumbnail",
+            )
+            clip_start, clip_end = pad_clip_bounds(
+                pick.start,
+                pick.end,
+                media.words,
+                media.duration,
+                opts.get("start_time"),
+                opts.get("end_time"),
+            )
             clip_file = jdir / f"clip_{idx + 1:02d}.mp4"
             info = reframing.render_clip(
                 media.video_path,
                 clip_file,
-                pick.start,
-                pick.end,
+                clip_start,
+                clip_end,
                 media.words,
                 aspect=opts.get("aspect", "9:16"),
                 layout=opts.get("layout", "auto"),
@@ -255,10 +503,11 @@ def _execute_job(job_id: str, opts: dict, local_path: Optional[Path] = None) -> 
                     thumbnails.render_thumbnail(
                         media.video_path,
                         thumb_file,
-                        pick.start,
-                        pick.end,
+                        clip_start,
+                        clip_end,
                         headline=pick.title,
                         cam_rect=cam,
+                        size=(info["width"], info["height"]),
                     )
                     thumb_url = f"/media/{job_id}/{thumb_file.name}"
                 except Exception:
@@ -272,8 +521,9 @@ def _execute_job(job_id: str, opts: dict, local_path: Optional[Path] = None) -> 
                 "reason": pick.reason,
                 "description": pick.description,
                 "hashtags": pick.hashtags,
-                "start": pick.start,
-                "end": pick.end,
+                "start": round(clip_start, 2),
+                "end": round(clip_end, 2),
+                "length": round(max(0.1, clip_end - clip_start), 1),
                 "layout_used": info["layout_used"],
                 "width": info["width"],
                 "height": info["height"],
@@ -283,44 +533,58 @@ def _execute_job(job_id: str, opts: dict, local_path: Optional[Path] = None) -> 
                 "filename": clip_file.name,
                 "thumbnail_url": thumb_url,
             })
+            # Show each clip immediately as soon as it finishes rendering
+            job["clips"] = list(rendered_clips)
+            job["updated_at"] = time.time()
+            _save_job(job)
 
         job["clips"] = rendered_clips
         job["status"] = "ready"
+        job["step"] = 3
         job["error"] = None
         job["error_code"] = None
-        _prog(1.0, f"Ready ({len(rendered_clips)} clips)")
+        _prog(
+            1.0,
+            f"Done — {len(rendered_clips)} clip{'s' if len(rendered_clips) != 1 else ''} ready",
+            step=3,
+            detail="Ready to download or edit",
+        )
     except cancel.JobCancelledError:
-        job["status"] = "failed"
-        job["error_code"] = "cancelled"
-        job["error"] = "Job cancelled by user."
-        job["message"] = "Cancelled"
-        job["updated_at"] = time.time()
-        _save_job(job)
-    except source.YouTubeAuthRequiredError as exc:
-        job["status"] = "failed"
-        job["error_code"] = "youtube_auth"
-        job["error"] = str(exc)
-        job["message"] = "YouTube sign-in required"
-        job["updated_at"] = time.time()
-        _save_job(job)
+        with _jobs_lock:
+            deleted = job_id in _deleted_jobs
+        if not deleted:
+            job["status"] = "failed"
+            job["error_code"] = "cancelled"
+            job["error"] = "Job cancelled by user."
+            job["message"] = "Cancelled"
+            job["updated_at"] = time.time()
+            _save_job(job)
     except Exception as exc:
-        job["status"] = "failed"
-        job["error_code"] = "error"
-        job["error"] = str(exc)
-        job["message"] = "Failed"
-        job["updated_at"] = time.time()
-        _save_job(job)
+        if not _is_stopped():
+            code, friendly = classify_error(exc)
+            job["status"] = "failed"
+            job["error_code"] = code
+            job["error"] = friendly
+            job["message"] = "Cancelled" if code == "cancelled" else "Failed"
+            job["detail"] = "Stopped by user" if code == "cancelled" else friendly[:120]
+            job["updated_at"] = time.time()
+            _save_job(job)
     finally:
         cancel.unbind_job(token, job_id)
+        with _jobs_lock:
+            was_deleted = job_id in _deleted_jobs
+        if was_deleted and jdir.is_dir():
+            shutil.rmtree(jdir, ignore_errors=True)
 
 
-def _new_job_record(url: str, title: str, opts: dict) -> dict:
+def _new_job_record(url: str, title: str, opts: dict, folder: str = "") -> dict:
     job_id = uuid.uuid4().hex[:10]
     now = time.time()
     job = {
         "id": job_id,
         "url": url,
         "title": title,
+        "folder": _normalize_folder(folder),
         "status": "queued",
         "progress": 0,
         "message": "Queued",
@@ -363,12 +627,18 @@ def api_setup_prepare(req: SetupPrepareRequest):
     )
 
 
+@app.post("/api/setup/start-ollama")
+def api_setup_start_ollama():
+    return setup_check.start_ollama_service()
+
+
 @app.post("/api/jobs")
 def create_job(req: JobCreateRequest):
     opts = req.model_dump()
-    job = _new_job_record(req.url.strip(), req.url.strip(), opts)
+    folder = _normalize_folder(opts.pop("folder", ""))
+    job = _new_job_record(req.url.strip(), req.url.strip(), opts, folder=folder)
     _executor.submit(_execute_job, job["id"], opts, None)
-    return job
+    return _decorate_job(job)
 
 
 @app.post("/api/jobs/upload")
@@ -381,6 +651,7 @@ async def upload_job(
     layout: str = Form("auto"),
     hook: bool = Form(True),
     prompt: str = Form(""),
+    folder: str = Form(""),
     start_time: Optional[float] = Form(None),
     end_time: Optional[float] = Form(None),
     aspect: str = Form("9:16"),
@@ -390,6 +661,7 @@ async def upload_job(
     thumbnail: bool = Form(True),
 ):
     safe_name = Path(file.filename or "upload.mp4").name
+    clean_folder = _normalize_folder(folder)
     opts = {
         "url": "",
         "title": Path(safe_name).stem,
@@ -408,13 +680,25 @@ async def upload_job(
         "emoji": emoji,
         "thumbnail": thumbnail,
     }
-    job = _new_job_record("local", opts["title"], opts)
+    job = _new_job_record("local", opts["title"], opts, folder=clean_folder)
     jdir = config.JOBS_DIR / job["id"]
     dest = jdir / f"source{Path(safe_name).suffix or '.mp4'}"
     with dest.open("wb") as fh:
         shutil.copyfileobj(file.file, fh)
     _executor.submit(_execute_job, job["id"], opts, dest)
-    return job
+    return _decorate_job(job)
+
+
+@app.patch("/api/jobs/{job_id}")
+def update_job_route(job_id: str, req: JobUpdateRequest):
+    job = _get_job_or_404(job_id)
+    job.pop("can_rerun", None)
+    job.pop("has_transcript", None)
+    if req.folder is not None:
+        job["folder"] = _normalize_folder(req.folder)
+    job["updated_at"] = time.time()
+    _save_job(job)
+    return _decorate_job(job)
 
 
 @app.get("/api/jobs")
@@ -427,6 +711,96 @@ def get_job(job_id: str):
     return _get_job_or_404(job_id)
 
 
+@app.post("/api/jobs/{job_id}/rerun")
+def rerun_job_route(job_id: str, req: JobRerunRequest):
+    orig = _get_job_or_404(job_id)
+    if orig.get("status") in ("queued", "running"):
+        raise HTTPException(status_code=409, detail="Stop the active job before re-running it.")
+
+    orig_dir = _job_dir(job_id)
+    src_path = _find_cached_source(orig, orig_dir)
+    if src_path is None or not src_path.is_file():
+        raise HTTPException(status_code=400, detail="Cached source video not found on disk; submit a new job instead.")
+
+    merged = dict(orig.get("options") or {})
+    merged["url"] = orig.get("url", merged.get("url", "local"))
+    allowed_keys = {
+        "clip_count", "min_len", "max_len", "style", "layout", "hook", "prompt",
+        "start_time", "end_time", "aspect", "trim_pauses", "highlight_keywords",
+        "emoji", "thumbnail",
+    }
+    for k, v in (req.options or {}).items():
+        if k in allowed_keys:
+            merged[k] = v
+
+    # Clamp numeric bounds cleanly
+    merged["clip_count"] = max(1, min(12, int(merged.get("clip_count", 3))))
+    merged["min_len"] = max(5.0, min(180.0, float(merged.get("min_len", 30.0))))
+    merged["max_len"] = max(merged["min_len"], min(240.0, float(merged.get("max_len", 60.0))))
+    if merged.get("start_time") in ("", None):
+        merged["start_time"] = None
+    else:
+        merged["start_time"] = max(0.0, float(merged["start_time"]))
+    if merged.get("end_time") in ("", None):
+        merged["end_time"] = None
+    else:
+        merged["end_time"] = max(0.0, float(merged["end_time"]))
+
+    target_folder = _normalize_folder(req.folder if req.folder is not None else orig.get("folder", ""))
+    if req.keep_old_clips:
+        target_job = _new_job_record(orig.get("url", "local"), orig.get("title", "Untitled"), merged, folder=target_folder)
+        target_id = target_job["id"]
+        target_dir = config.JOBS_DIR / target_id
+        target_dir.mkdir(parents=True, exist_ok=True)
+        dest_src = target_dir / src_path.name
+        try:
+            os.link(src_path, dest_src)
+        except OSError:
+            shutil.copy2(src_path, dest_src)
+        orig_tx = orig_dir / "transcript.json"
+        if orig_tx.is_file() and not req.fresh_transcript:
+            shutil.copy2(orig_tx, target_dir / "transcript.json")
+        target_job["duration"] = orig.get("duration", 0.0)
+        target_job["source_path"] = str(dest_src)
+        target_job["transcript_origin"] = orig.get("transcript_origin", "cached")
+        target_job["rerun_of"] = job_id
+        _save_job(target_job)
+        run_src = dest_src
+    else:
+        # Remove old rendered clip/thumbnail/ass artifacts while preserving source video & transcript
+        for pattern in ("clip_*.mp4", "clip_*.jpg", "clip_*.ass", "clip_*.thumb.ass"):
+            for old_f in orig_dir.glob(pattern):
+                old_f.unlink(missing_ok=True)
+        target_id = job_id
+        target_job = dict(orig)
+        target_job.pop("can_rerun", None)
+        target_job.pop("has_transcript", None)
+        target_job["options"] = merged
+        target_job["folder"] = target_folder
+        target_job["status"] = "queued"
+        target_job["progress"] = 0
+        target_job["step"] = 1
+        target_job["message"] = "Queued for re-run"
+        target_job["detail"] = "Reusing cached video"
+        target_job["error"] = None
+        target_job["error_code"] = None
+        target_job["warning"] = None
+        target_job["clips"] = []
+        target_job["updated_at"] = time.time()
+        _save_job(target_job)
+        run_src = src_path
+
+    _executor.submit(
+        _execute_job,
+        target_id,
+        merged,
+        None,
+        rerun_source=run_src,
+        fresh_transcript=bool(req.fresh_transcript),
+    )
+    return _decorate_job(target_job)
+
+
 @app.post("/api/jobs/{job_id}/cancel")
 def cancel_job_route(job_id: str):
     job = _get_job_or_404(job_id)
@@ -436,6 +810,8 @@ def cancel_job_route(job_id: str):
         job["error_code"] = "cancelled"
         job["error"] = "Job cancelled by user."
         job["message"] = "Cancelled"
+        job["detail"] = "Stopped by user"
+        job["updated_at"] = time.time()
         _save_job(job)
     return {"ok": True, "killed": killed}
 
@@ -443,9 +819,15 @@ def cancel_job_route(job_id: str):
 @app.delete("/api/jobs/{job_id}")
 def delete_job(job_id: str):
     jdir = _job_dir(job_id)
-    cancel.cancel_job(job_id)
     with _jobs_lock:
+        if job_id in _active_edits:
+            raise HTTPException(status_code=409, detail="A clip in this job is currently re-rendering.")
+        existing = _jobs_cache.get(job_id)
+        if existing and any((c.get("youtube") or {}).get("status") in ("queued", "uploading") for c in existing.get("clips", [])):
+            raise HTTPException(status_code=409, detail="Wait for the active YouTube upload to finish before deleting.")
+        _deleted_jobs.add(job_id)
         _jobs_cache.pop(job_id, None)
+    cancel.cancel_job(job_id)
     if jdir.is_dir():
         shutil.rmtree(jdir, ignore_errors=True)
     return {"ok": True}
@@ -453,8 +835,13 @@ def delete_job(job_id: str):
 
 @app.delete("/api/jobs/{job_id}/clips/{index}")
 def delete_clip(job_id: str, index: int):
+    with _jobs_lock:
+        if job_id in _active_edits:
+            raise HTTPException(status_code=409, detail="A clip in this job is currently re-rendering.")
     job = _get_job_or_404(job_id)
     clips = job.get("clips", [])
+    if any((c.get("youtube") or {}).get("status") in ("queued", "uploading") for c in clips):
+        raise HTTPException(status_code=409, detail="Wait for the active YouTube upload to finish before deleting.")
     remaining = [c for c in clips if c.get("index") != index]
     if len(remaining) == len(clips):
         raise HTTPException(status_code=404, detail="Clip not found")
@@ -491,32 +878,49 @@ def edit_clip(job_id: str, index: int, req: ClipEditRequest):
     src_path = Path(job.get("source_path", ""))
     if not src_path.is_file():
         raise HTTPException(status_code=400, detail="Source video missing")
-    words = _load_words(job_id)
-    opts = job.get("options", {})
-    out_file = config.JOBS_DIR / job_id / clip["filename"]
-    info = reframing.render_clip(
-        src_path,
-        out_file,
-        req.start,
-        req.end,
-        words,
-        aspect=opts.get("aspect", "9:16"),
-        layout=opts.get("layout", "auto"),
-        style=opts.get("style", "yellow"),
-        hook_text=(req.text if req.text is not None else clip.get("hook", "")),
-        trim_pauses=bool(opts.get("trim_pauses", False)),
-        highlight_keywords=bool(opts.get("highlight_keywords", True)),
-        use_emoji=bool(opts.get("emoji", False)),
-    )
-    clip["start"] = round(req.start, 2)
-    clip["end"] = round(req.end, 2)
-    if req.title is not None:
-        clip["title"] = req.title.strip() or clip["title"]
-    if req.text is not None:
-        clip["hook"] = req.text.strip()
-    clip["layout_used"] = info["layout_used"]
-    clip["video_url"] = f"/media/{job_id}/{clip['filename']}?t={int(time.time())}"
-    _save_job(job)
+    with _jobs_lock:
+        if job_id in _active_edits:
+            raise HTTPException(status_code=409, detail="A clip in this job is already being re-rendered.")
+        _active_edits.add(job_id)
+    try:
+        words = _load_words(job_id)
+        edited_text = (req.text or "").strip() if req.text is not None else None
+        render_words = (
+            retime_edited_caption_words(words, req.start, req.end, edited_text)
+            if edited_text
+            else words
+        )
+        opts = job.get("options", {})
+        out_file = config.JOBS_DIR / job_id / clip["filename"]
+        info = reframing.render_clip(
+            src_path,
+            out_file,
+            req.start,
+            req.end,
+            render_words,
+            aspect=opts.get("aspect", "9:16"),
+            layout=opts.get("layout", "auto"),
+            style=opts.get("style", "yellow"),
+            hook_text=(edited_text if edited_text is not None and len(edited_text.split()) <= 8 else clip.get("hook", "")),
+            trim_pauses=bool(opts.get("trim_pauses", False)),
+            highlight_keywords=bool(opts.get("highlight_keywords", True)),
+            use_emoji=bool(opts.get("emoji", False)),
+        )
+        clip["start"] = round(req.start, 2)
+        clip["end"] = round(req.end, 2)
+        clip["length"] = round(max(0.1, req.end - req.start), 1)
+        if req.title is not None:
+            clip["title"] = req.title.strip() or clip["title"]
+        if edited_text is not None:
+            if len(edited_text.split()) <= 8:
+                clip["hook"] = edited_text
+            clip["text"] = edited_text
+        clip["layout_used"] = info["layout_used"]
+        clip["video_url"] = f"/media/{job_id}/{clip['filename']}?t={int(time.time())}"
+        _save_job(job)
+    finally:
+        with _jobs_lock:
+            _active_edits.discard(job_id)
     return clip
 
 
@@ -535,6 +939,10 @@ def regenerate_thumbnail(job_id: str, index: int, req: ThumbnailRequest):
         cam = reframing.PixelRect(c["x"], c["y"], c["w"], c["h"])
     thumb_name = f"clip_{index + 1:02d}_thumb.jpg"
     thumb_path = config.JOBS_DIR / job_id / thumb_name
+    aspect_size = reframing.ASPECT_SIZES.get(
+        (job.get("options") or {}).get("aspect", "9:16"),
+        (thumbnails.THUMB_W, thumbnails.THUMB_H),
+    )
     thumbnails.render_thumbnail(
         src_path,
         thumb_path,
@@ -545,6 +953,7 @@ def regenerate_thumbnail(job_id: str, index: int, req: ThumbnailRequest):
         position=req.position,
         at_time=req.at_time,
         cam_rect=cam,
+        size=aspect_size,
     )
     clip["thumbnail_url"] = f"/media/{job_id}/{thumb_name}?t={int(time.time())}"
     _save_job(job)
@@ -676,10 +1085,24 @@ def serve_media(job_id: str, filename: str):
 
 if config.STATIC_DIR.is_dir():
     app.mount("/static", StaticFiles(directory=str(config.STATIC_DIR)), name="static")
+if config.FONTS_DIR.is_dir():
+    app.mount("/fonts", StaticFiles(directory=str(config.FONTS_DIR)), name="fonts")
 
 
 @app.get("/", name="index")
-def index():
+def index(code: Optional[str] = None, state: Optional[str] = None, error: Optional[str] = None):
+    if code and state:
+        try:
+            youtube.finish_oauth(code, state)
+            return RedirectResponse("/?yt=connected")
+        except Exception as exc:
+            from urllib.parse import quote
+
+            return RedirectResponse(f"/?yt_error={quote(str(exc)[:180])}")
+    if error:
+        from urllib.parse import quote
+
+        return RedirectResponse(f"/?yt_error={quote(error[:180])}")
     index_path = config.STATIC_DIR / "index.html"
     if not index_path.is_file():
         return Response("ClipHell UI missing", status_code=404)

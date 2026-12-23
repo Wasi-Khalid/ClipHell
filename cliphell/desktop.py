@@ -186,10 +186,54 @@ class DesktopApi:
         return source.cookies_status()
 
 
+_popen_patched = False
+
+
+def hide_child_consoles(force: bool = False) -> bool:
+    """Prevent third-party libraries (e.g. yt-dlp) from flashing cmd windows on Windows."""
+    global _popen_patched
+    if _popen_patched:
+        return True
+    if os.name != "nt" and not force:
+        return False
+    orig_popen = subprocess.Popen
+    no_win = getattr(subprocess, "CREATE_NO_WINDOW", 0x08000000)
+
+    class _SilentPopen(orig_popen):  # type: ignore[misc,valid-type]
+        def __init__(self, *args, **kwargs):
+            if os.name == "nt" and "creationflags" not in kwargs:
+                kwargs["creationflags"] = no_win
+            elif os.name == "nt":
+                kwargs["creationflags"] |= no_win
+            super().__init__(*args, **kwargs)
+
+    subprocess.Popen = _SilentPopen  # type: ignore[assignment]
+    _popen_patched = True
+    return True
+
+
+def configure_native_window(window) -> None:
+    """Apply platform-native dark chrome polish on macOS when available."""
+    if sys.platform != "darwin":
+        return
+    try:
+        native = getattr(window, "native", None)
+        if native is None:
+            return
+        from AppKit import NSAppearance, NSAppearanceNameDarkAqua  # type: ignore[import-not-found]
+
+        appearance = NSAppearance.appearanceNamed_(NSAppearanceNameDarkAqua)
+        if appearance is not None:
+            native.setAppearance_(appearance)
+    except Exception:
+        pass
+
+
 def main() -> None:
     import webview
     from .api import app
 
+    hide_child_consoles()
     port = _pick_port(8765)
     base_url = f"http://127.0.0.1:{port}"
     server = uvicorn.Server(uvicorn.Config(app, host="127.0.0.1", port=port, log_level="warning"))
@@ -200,14 +244,16 @@ def main() -> None:
     window = webview.create_window(
         "ClipHell",
         base_url,
-        width=1360,
-        height=860,
-        min_size=(980, 640),
+        width=1380,
+        height=880,
+        min_size=(960, 620),
         frameless=True,
-        background_color="#0D0D0F",
+        easy_drag=False,
+        background_color="#0B0B0D",
         js_api=bridge,
     )
     bridge.attach(window)
+    window.events.shown += lambda: configure_native_window(window)
     window.events.closed += lambda: cancel.cancel_all()
 
     storage = config.DATA_DIR / "webview"
