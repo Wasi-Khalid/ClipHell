@@ -143,6 +143,8 @@ def _stage_mac_tools() -> None:
 
 def main() -> None:
     version = _read_version()
+    machine = subprocess.check_output(["uname", "-m"], text=True).strip()
+    mac_arch = "arm64" if machine == "arm64" else "x64"
     subprocess.run([sys.executable, str(ROOT / "scripts" / "make_icons.py")], check=True)
     _stage_mac_tools()
 
@@ -181,7 +183,7 @@ def main() -> None:
 
     subprocess.run(["codesign", "--force", "--deep", "--sign", "-", str(app_bundle)], check=True)
 
-    dmg_path = DIST / f"ClipHell-v{version}-macOS-arm64.dmg"
+    dmg_path = DIST / f"ClipHell-v{version}-macOS-{mac_arch}.dmg"
     dmg_stage = BUILD / "dmg_stage"
     if dmg_stage.exists():
         shutil.rmtree(dmg_stage)
