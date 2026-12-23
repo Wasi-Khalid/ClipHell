@@ -56,6 +56,8 @@ class PixelRect:
 
 
 def _load_haar_cascade() -> cv2.CascadeClassifier:
+    if not hasattr(cv2, "CascadeClassifier"):
+        raise RuntimeError("Installed OpenCV build lacks CascadeClassifier (install opencv-python-headless<5).")
     cascade_path = str(Path(cv2.data.haarcascades) / "haarcascade_frontalface_default.xml")
     cascade = cv2.CascadeClassifier(cascade_path)
     if cascade.empty():

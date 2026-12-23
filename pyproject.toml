@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "cliphell"
-version = "2.1.1"
+version = "2.1.2"
 description = "ClipHell — Local-first AI video clipper for macOS and Windows"
 requires-python = ">=3.10"
 dependencies = [
@@ -15,7 +15,7 @@ dependencies = [
     "pydantic>=2.7",
     "requests>=2.32",
     "numpy>=1.26",
-    "opencv-python-headless>=4.10",
+    "opencv-python-headless>=4.10,<5",
     "faster-whisper>=1.1",
     "yt-dlp[default]>=2025.1",
 ]

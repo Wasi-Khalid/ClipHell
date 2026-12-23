@@ -2,10 +2,17 @@
   const $ = (id) => document.getElementById(id);
   const state = {
     sourceMode: "url",
+    clipCount: 3,
+    minLen: 30,
+    maxLen: 60,
     aspect: "9:16",
     layout: "split_70_30",
+    style: "yellow",
     filter: "all",
     jobs: [],
+    envReady: true,
+    lastEnv: null,
+    promptedSetup: false,
     thumbTarget: null,
     editTarget: null,
     publishTarget: null,
@@ -19,37 +26,61 @@
     btn.addEventListener("click", () => closeModal(btn.dataset.close));
   });
 
+  function setActive(selector, attr, val) {
+    document.querySelectorAll(selector).forEach((el) => {
+      el.classList.toggle("active", el.dataset[attr] === String(val));
+    });
+  }
+
   // Source tabs
   document.querySelectorAll("[data-source]").forEach((btn) => {
     btn.addEventListener("click", () => {
       state.sourceMode = btn.dataset.source;
-      document.querySelectorAll("[data-source]").forEach((b) => b.classList.toggle("active", b === btn));
+      setActive("[data-source]", "source", state.sourceMode);
       $("panelUrl").classList.toggle("hidden", state.sourceMode !== "url");
       $("panelFile").classList.toggle("hidden", state.sourceMode !== "file");
     });
   });
 
-  // Aspect ratio selector
+  // Output pills
+  document.querySelectorAll("[data-clips]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      state.clipCount = Number(btn.dataset.clips);
+      setActive("[data-clips]", "clips", state.clipCount);
+    });
+  });
+  document.querySelectorAll("[data-len]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const [lo, hi] = btn.dataset.len.split(",").map(Number);
+      state.minLen = lo;
+      state.maxLen = hi;
+      setActive("[data-len]", "len", btn.dataset.len);
+    });
+  });
+
+  // Aspect, layout, caption style, filter tabs
   document.querySelectorAll("[data-aspect]").forEach((btn) => {
     btn.addEventListener("click", () => {
       state.aspect = btn.dataset.aspect;
-      document.querySelectorAll("[data-aspect]").forEach((b) => b.classList.toggle("active", b === btn));
+      setActive("[data-aspect]", "aspect", state.aspect);
     });
   });
-
-  // Layout selector
   document.querySelectorAll("[data-layout]").forEach((btn) => {
     btn.addEventListener("click", () => {
       state.layout = btn.dataset.layout;
-      document.querySelectorAll("[data-layout]").forEach((b) => b.classList.toggle("active", b === btn));
+      setActive("[data-layout]", "layout", state.layout);
     });
   });
-
-  // Filter tabs
+  document.querySelectorAll("[data-style]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      state.style = btn.dataset.style;
+      setActive("[data-style]", "style", state.style);
+    });
+  });
   document.querySelectorAll("[data-filter]").forEach((btn) => {
     btn.addEventListener("click", () => {
       state.filter = btn.dataset.filter;
-      document.querySelectorAll("[data-filter]").forEach((b) => b.classList.toggle("active", b === btn));
+      setActive("[data-filter]", "filter", state.filter);
       renderJobs();
     });
   });
@@ -69,8 +100,8 @@
       state.layout = p.layout;
       state.aspect = p.aspect;
       $("optTrim").checked = p.trim;
-      document.querySelectorAll("[data-layout]").forEach((b) => b.classList.toggle("active", b.dataset.layout === p.layout));
-      document.querySelectorAll("[data-aspect]").forEach((b) => b.classList.toggle("active", b.dataset.aspect === p.aspect));
+      setActive("[data-layout]", "layout", p.layout);
+      setActive("[data-aspect]", "aspect", p.aspect);
     });
   });
 
@@ -94,7 +125,6 @@
     a.remove();
   }
 
-  // Filter >1 MB Netscape cookies.txt client-side to youtube.com/google.com
   function filterNetscapeCookies(text) {
     const out = ["# Netscape HTTP Cookie File"];
     for (const line of text.split(/\r?\n/)) {
@@ -131,7 +161,7 @@
     });
 
     if (!visible.length) {
-      list.innerHTML = `<div class="job-card muted">No jobs yet. Paste a YouTube URL or upload a local video to get started.</div>`;
+      list.innerHTML = `<div class="job-card muted">No jobs yet. Paste a YouTube URL or upload a local video to generate clips.</div>`;
       return;
     }
 
@@ -271,7 +301,6 @@
   async function loadSettings() {
     const s = await apiJson("/api/settings");
     $("appVersionBadge").textContent = `v${s.app_version}`;
-    $("engineBadge").textContent = `${s.active_provider || "heuristic"} · ${s.whisper_model}`;
     $("stProvider").value = s.ai_provider || "";
     $("stWhisperModel").value = s.whisper_model;
     $("stWhisperDevice").value = s.whisper_device;
@@ -281,32 +310,68 @@
     $("gpuStatusLine").textContent = s.cuda_available
       ? `Runtime: ${s.whisper_runtime} — NVIDIA CUDA 12 ready`
       : s.cuda_needs_runtime
-        ? `Runtime: ${s.whisper_runtime} — NVIDIA GPU detected (CUDA 12 runtime install available in System Setup)`
+        ? `Runtime: ${s.whisper_runtime} — NVIDIA GPU detected (install CUDA 12 runtime in System Setup)`
         : `Runtime: ${s.whisper_runtime}`;
     return s;
   }
 
-  async function loadSetupStatus() {
+  async function loadSetupStatus(autoPrompt = false) {
     const env = await apiJson("/api/setup/status");
+    state.lastEnv = env;
+    state.envReady = Boolean(env.ready && !env.cuda.needs_runtime);
+
+    const missing = [];
+    if (!env.ffmpeg.ok) missing.push("ffmpeg (libass)");
+    if (!env.whisper.ok) missing.push(`Whisper (${env.whisper.model})`);
+    if (!env.ai.ok) missing.push(env.ai.provider === "ollama" ? `Ollama (${env.ai.model})` : env.ai.provider);
+    if (env.cuda.needs_runtime) missing.push("CUDA 12 runtime");
+
+    // Top bar status pill
+    const pill = $("engineBadge");
+    const dot = $("engineDot");
+    const txt = $("engineText");
+    if (missing.length) {
+      pill.classList.add("warn");
+      dot.className = "dot warn";
+      txt.textContent = "Setup needed";
+      $("setupBanner").classList.remove("hidden");
+      $("setupBannerDetail").textContent = `Missing: ${missing.join(", ")}`;
+    } else {
+      pill.classList.remove("warn");
+      dot.className = "dot ok";
+      txt.textContent = `${env.ai.model} (${env.ai.provider})`;
+      $("setupBanner").classList.add("hidden");
+    }
+
+    // Modal checklist
     const rows = [
       ["ffmpeg (libass)", env.ffmpeg.ok, env.ffmpeg.detail],
-      ["JS runtime", env.js_runtime.ok, env.js_runtime.detail],
+      ["JS runtime (YouTube)", env.js_runtime.ok, env.js_runtime.detail],
       [`Whisper (${env.whisper.model})`, env.whisper.ok, env.whisper.detail],
       [`AI (${env.ai.provider})`, env.ai.ok, env.ai.detail],
-      ["GPU / CUDA", env.cuda.available, env.cuda.detail],
+      ["GPU / CUDA", !env.cuda.needs_runtime, env.cuda.detail],
     ];
     $("setupChecks").innerHTML = rows.map(([name, ok, detail]) => `
       <div class="check-item">
         <span><strong>${escapeHtml(name)}</strong></span>
-        <span style="color:${ok ? "var(--ok)" : "var(--warn)"}">${escapeHtml(detail)}</span>
+        <span class="check-status ${ok ? "ok" : "warn"}">${escapeHtml(detail)}</span>
       </div>
     `).join("");
-    const prog = $("setupProgress");
-    if (env.task?.running || env.task?.error) {
-      prog.classList.remove("hidden");
-      prog.textContent = env.task.error ? `Error: ${env.task.error}` : `${env.task.message} (${env.task.progress}%)`;
-    } else {
-      prog.classList.add("hidden");
+
+    // Progress bar / error
+    const task = env.task || {};
+    $("setupProgressWrap").classList.toggle("hidden", !task.running && task.step !== "done");
+    if (task.running || task.step === "done") {
+      $("setupProgressBar").style.width = `${task.progress || 0}%`;
+      $("setupProgressText").textContent = `${task.message || ""} (${task.progress || 0}%)`;
+    }
+    $("setupError").classList.toggle("hidden", !task.error);
+    if (task.error) $("setupError").textContent = task.error;
+    $("btnPrepareEnv").disabled = Boolean(task.running);
+
+    if (autoPrompt && missing.length && !state.promptedSetup) {
+      state.promptedSetup = true;
+      openModal("setupModal");
     }
     return env;
   }
@@ -314,16 +379,21 @@
   async function loadCookiesStatus() {
     const c = await apiJson("/api/cookies");
     $("cookiesStatusBox").textContent = c.valid ? `✓ ${c.message}` : c.message;
+    $("cookieDot").className = c.valid ? "dot ok" : "dot";
   }
 
-  // Generate clips
+  // Generate clips (prompt setup first if Whisper isn't cached yet)
   $("btnGenerate").addEventListener("click", async () => {
-    const [minLen, maxLen] = $("clipLength").value.split(",").map(Number);
+    const env = await loadSetupStatus(false);
+    if (!env.ffmpeg.ok || !env.whisper.ok) {
+      openModal("setupModal");
+      return;
+    }
     const common = {
-      clip_count: Number($("clipCount").value),
-      min_len: minLen,
-      max_len: maxLen,
-      style: $("captionStyle").value,
+      clip_count: state.clipCount,
+      min_len: state.minLen,
+      max_len: state.maxLen,
+      style: state.style,
       layout: state.layout,
       aspect: state.aspect,
       trim_pauses: $("optTrim").checked,
@@ -350,7 +420,9 @@
         if (!file) return alert("Select a local video file.");
         const fd = new FormData();
         fd.append("file", file);
-        Object.entries(common).forEach(([k, v]) => fd.append(k, String(v)));
+        Object.entries(common).forEach(([k, v]) => {
+          if (v !== null) fd.append(k, String(v));
+        });
         await apiJson("/api/jobs/upload", { method: "POST", body: fd });
         $("inputFile").value = "";
       }
@@ -360,7 +432,11 @@
     }
   });
 
-  // Modals
+  // Top bar & setup modal triggers
+  $("engineBadge").addEventListener("click", async () => { await loadSetupStatus(false); openModal("setupModal"); });
+  $("btnBannerSetup").addEventListener("click", async () => { await loadSetupStatus(false); openModal("setupModal"); });
+  $("btnRecheckEnv").addEventListener("click", () => loadSetupStatus(false));
+
   $("btnSettings").addEventListener("click", async () => { await loadSettings(); openModal("settingsModal"); });
   $("btnSaveSettings").addEventListener("click", async () => {
     await apiJson("/api/settings", {
@@ -379,39 +455,27 @@
     $("stGeminiKey").value = "";
     $("stClaudeKey").value = "";
     await loadSettings();
+    await loadSetupStatus(false);
     closeModal("settingsModal");
   });
   $("btnClearGemini").addEventListener("click", async () => {
-    await apiJson("/api/settings", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ clear_gemini: true }),
-    });
+    await apiJson("/api/settings", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ clear_gemini: true }) });
     $("stGeminiKey").value = "";
     await loadSettings();
   });
   $("btnClearClaude").addEventListener("click", async () => {
-    await apiJson("/api/settings", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ clear_claude: true }),
-    });
+    await apiJson("/api/settings", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ clear_claude: true }) });
     $("stClaudeKey").value = "";
     await loadSettings();
-  });
-  $("btnConnectYt").addEventListener("click", () => {
-    const url = `${window.location.origin}/api/youtube/connect`;
-    if (window.pywebview?.api?.open_external) window.pywebview.api.open_external(url);
-    else window.open(url, "_blank");
   });
   $("btnOpenDataDir").addEventListener("click", () => window.pywebview?.api?.open_data_dir?.());
   $("btnOpenSetup").addEventListener("click", async () => {
     closeModal("settingsModal");
-    await loadSetupStatus();
+    await loadSetupStatus(false);
     openModal("setupModal");
   });
   $("btnPrepareEnv").addEventListener("click", async () => {
-    const env = await loadSetupStatus();
+    const env = await loadSetupStatus(false);
     await apiJson("/api/setup/prepare", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
@@ -424,16 +488,32 @@
     });
     clearInterval(state.setupTimer);
     state.setupTimer = setInterval(async () => {
-      const next = await loadSetupStatus();
+      const next = await loadSetupStatus(false);
       if (!next.task?.running) {
         clearInterval(state.setupTimer);
         state.setupTimer = null;
         loadSettings();
       }
     }, 1000);
-    await loadSetupStatus();
+    await loadSetupStatus(false);
   });
 
+  // Cookies
+  $("btnCookies").addEventListener("click", async () => { await loadCookiesStatus(); openModal("cookiesModal"); });
+  $("btnUploadCookies").addEventListener("click", async () => {
+    const file = $("cookiesFile").files?.[0];
+    if (!file) return;
+    let content = await file.text();
+    if (new Blob([content]).size > 1024 * 1024) content = filterNetscapeCookies(content);
+    const fd = new FormData();
+    fd.append("file", new Blob([content], { type: "text/plain" }), "cookies.txt");
+    try {
+      await apiJson("/api/cookies", { method: "POST", body: fd });
+      await loadCookiesStatus();
+    } catch (err) {
+      alert(err.message);
+    }
+  });
   $("btnImportBrowserCookies").addEventListener("click", async () => {
     try {
       await apiJson("/api/cookies/browser", {
@@ -446,7 +526,32 @@
       alert(err.message);
     }
   });
+  $("btnClearCookies").addEventListener("click", async () => {
+    await apiJson("/api/cookies", { method: "DELETE" });
+    await loadCookiesStatus();
+  });
+  $("btnYtSignin").addEventListener("click", async () => {
+    if (!window.pywebview?.api?.youtube_signin) return;
+    await window.pywebview.api.youtube_signin();
+    await loadCookiesStatus();
+  });
 
+  // Thumbnail, Edit, Publish
+  $("btnRenderThumb").addEventListener("click", async () => {
+    if (!state.thumbTarget) return;
+    const { jid, idx } = state.thumbTarget;
+    await apiJson(`/api/jobs/${jid}/clips/${idx}/thumbnail`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        headline: $("thHeadline").value.trim(),
+        style: $("thStyle").value,
+        position: $("thPosition").value,
+      }),
+    });
+    closeModal("thumbModal");
+    refreshJobs();
+  });
   $("btnSaveClipEdit").addEventListener("click", async () => {
     if (!state.editTarget) return;
     const { jid, idx } = state.editTarget;
@@ -470,7 +575,11 @@
       $("btnSaveClipEdit").disabled = false;
     }
   });
-
+  $("btnConnectYt").addEventListener("click", () => {
+    const url = `${window.location.origin}/api/youtube/connect`;
+    if (window.pywebview?.api?.open_external) window.pywebview.api.open_external(url);
+    else window.open(url, "_blank");
+  });
   $("btnPublishClip").addEventListener("click", async () => {
     if (!state.publishTarget) return;
     const { jid, idx } = state.publishTarget;
@@ -493,49 +602,6 @@
     }
   });
 
-  $("btnCookies").addEventListener("click", async () => { await loadCookiesStatus(); openModal("cookiesModal"); });
-  $("btnUploadCookies").addEventListener("click", async () => {
-    const file = $("cookiesFile").files?.[0];
-    if (!file) return;
-    let content = await file.text();
-    if (new Blob([content]).size > 1024 * 1024) {
-      content = filterNetscapeCookies(content);
-    }
-    const fd = new FormData();
-    fd.append("file", new Blob([content], { type: "text/plain" }), "cookies.txt");
-    try {
-      await apiJson("/api/cookies", { method: "POST", body: fd });
-      await loadCookiesStatus();
-    } catch (err) {
-      alert(err.message);
-    }
-  });
-  $("btnClearCookies").addEventListener("click", async () => {
-    await apiJson("/api/cookies", { method: "DELETE" });
-    await loadCookiesStatus();
-  });
-  $("btnYtSignin").addEventListener("click", async () => {
-    if (!window.pywebview?.api?.youtube_signin) return;
-    await window.pywebview.api.youtube_signin();
-    await loadCookiesStatus();
-  });
-
-  $("btnRenderThumb").addEventListener("click", async () => {
-    if (!state.thumbTarget) return;
-    const { jid, idx } = state.thumbTarget;
-    await apiJson(`/api/jobs/${jid}/clips/${idx}/thumbnail`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        headline: $("thHeadline").value.trim(),
-        style: $("thStyle").value,
-        position: $("thPosition").value,
-      }),
-    });
-    closeModal("thumbModal");
-    refreshJobs();
-  });
-
   // Desktop window controls
   window.addEventListener("pywebviewready", async () => {
     const tag = await window.pywebview.api.platform_tag();
@@ -548,8 +614,10 @@
     $("btnYtSignin").classList.remove("hidden");
   });
 
-  // Init
+  // Boot
   loadSettings();
+  loadCookiesStatus().catch(() => {});
+  loadSetupStatus(true).catch(() => {});
   refreshJobs();
   setInterval(refreshJobs, 2500);
 })();

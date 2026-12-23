@@ -12,18 +12,23 @@
       <span class="brand-mark">CLIP<span>HELL</span></span>
     </div>
     <div class="topbar-actions">
-      <button id="btnCookies" class="pill-btn" type="button">YouTube Cookies</button>
-      <button id="btnSettings" class="pill-btn" type="button">Settings</button>
-      <span id="engineBadge" class="status-pill">Loading…</span>
+      <button id="btnCookies" class="top-btn" type="button">
+        <span class="dot" id="cookieDot"></span>YouTube setup
+      </button>
+      <button id="btnSettings" class="top-btn" type="button">Settings</button>
+      <button id="engineBadge" class="status-pill" type="button" title="Open System Setup">
+        <span class="dot ok" id="engineDot"></span>
+        <span id="engineText">Loading…</span>
+      </button>
       <div id="winControls" class="win-controls hidden">
         <button id="winMin" class="win-btn" title="Minimize" aria-label="Minimize">
-          <svg viewBox="0 0 12 12"><rect x="1" y="5.5" width="10" height="1.2" /></svg>
+          <svg viewBox="0 0 12 12"><rect x="1.5" y="5.5" width="9" height="1.1" /></svg>
         </button>
         <button id="winMax" class="win-btn" title="Maximize" aria-label="Maximize">
-          <svg viewBox="0 0 12 12"><rect x="1.5" y="1.5" width="9" height="9" fill="none" stroke="currentColor" stroke-width="1.2" /></svg>
+          <svg viewBox="0 0 12 12"><rect x="1.8" y="1.8" width="8.4" height="8.4" fill="none" stroke="currentColor" stroke-width="1.15" /></svg>
         </button>
         <button id="winClose" class="win-btn win-close" title="Close" aria-label="Close">
-          <svg viewBox="0 0 12 12"><path d="M2 2l8 8M10 2L2 10" stroke="currentColor" stroke-width="1.3" /></svg>
+          <svg viewBox="0 0 12 12"><path d="M2.2 2.2l7.6 7.6M9.8 2.2l-7.6 7.6" stroke="currentColor" stroke-width="1.25" /></svg>
         </button>
       </div>
     </div>
@@ -56,68 +61,108 @@
         </div>
       </section>
 
-      <section class="group row-2">
-        <div>
-          <div class="group-label">Clips</div>
-          <select id="clipCount">
-            <option value="1">1</option>
-            <option value="3" selected>3</option>
-            <option value="5">5</option>
-            <option value="8">8</option>
-          </select>
-        </div>
-        <div>
-          <div class="group-label">Length</div>
-          <select id="clipLength">
-            <option value="15,30">15–30s</option>
-            <option value="30,60" selected>30–60s</option>
-            <option value="45,60">45–60s</option>
-            <option value="60,90">60–90s</option>
-          </select>
+      <section class="group">
+        <div class="group-label">Output</div>
+        <div class="output-row">
+          <div class="sub-group">
+            <span class="sub-label">Clips</span>
+            <div class="pill-strip" id="clipCountGroup">
+              <button class="pill-opt" data-clips="1" type="button">1</button>
+              <button class="pill-opt active" data-clips="3" type="button">3</button>
+              <button class="pill-opt" data-clips="5" type="button">5</button>
+              <button class="pill-opt" data-clips="8" type="button">8</button>
+            </div>
+          </div>
+          <div class="sub-group">
+            <span class="sub-label">Length</span>
+            <div class="pill-strip" id="clipLengthGroup">
+              <button class="pill-opt" data-len="15,30" type="button">15–30s</button>
+              <button class="pill-opt active" data-len="30,60" type="button">30–60s</button>
+              <button class="pill-opt" data-len="45,60" type="button">45–60s</button>
+              <button class="pill-opt" data-len="60,90" type="button">60–90s</button>
+            </div>
+          </div>
         </div>
       </section>
 
       <section class="group">
         <div class="group-label">Aspect Ratio</div>
-        <div class="segmented" id="aspectGroup">
-          <button class="seg-btn active" data-aspect="9:16" type="button">9:16</button>
-          <button class="seg-btn" data-aspect="1:1" type="button">1:1</button>
-          <button class="seg-btn" data-aspect="16:9" type="button">16:9</button>
+        <div class="aspect-grid" id="aspectGroup">
+          <button class="aspect-card active" data-aspect="9:16" type="button">
+            <svg viewBox="0 0 18 24"><rect x="3" y="1.5" width="12" height="21" rx="2" /></svg>
+            <span>9:16</span>
+          </button>
+          <button class="aspect-card" data-aspect="1:1" type="button">
+            <svg viewBox="0 0 22 22"><rect x="2.5" y="2.5" width="17" height="17" rx="2" /></svg>
+            <span>1:1</span>
+          </button>
+          <button class="aspect-card" data-aspect="16:9" type="button">
+            <svg viewBox="0 0 26 18"><rect x="1.5" y="2.5" width="23" height="13" rx="2" /></svg>
+            <span>16:9</span>
+          </button>
         </div>
       </section>
 
       <section class="group">
         <div class="group-label">Framing</div>
         <div class="layout-grid" id="layoutGroup">
-          <button class="layout-card" data-layout="auto" type="button"><strong>Auto</strong><span>Smart fit</span></button>
-          <button class="layout-card" data-layout="split_50_50" type="button"><strong>Split 50/50</strong><span>Game / Cam</span></button>
-          <button class="layout-card active" data-layout="split_70_30" type="button"><strong>Split 70/30</strong><span>70% Game</span></button>
-          <button class="layout-card" data-layout="cam_top_30_70" type="button"><strong>Cam Top 30/70</strong><span>30% Top Cam</span></button>
-          <button class="layout-card" data-layout="fill" type="button"><strong>Fill Speaker</strong><span>Track face</span></button>
-          <button class="layout-card" data-layout="fit" type="button"><strong>Fit</strong><span>Blur frame</span></button>
-          <button class="layout-card" data-layout="podcast" type="button"><strong>Podcast</strong><span>Sticky speaker</span></button>
+          <button class="layout-card" data-layout="auto" type="button">
+            <svg class="wf" viewBox="0 0 20 28"><rect x="1" y="1" width="18" height="26" rx="2" class="wf-out"/><text x="10" y="17.5" text-anchor="middle" class="wf-txt">AI</text></svg>
+            <strong>Auto</strong><span>Smart fit</span>
+          </button>
+          <button class="layout-card" data-layout="split_50_50" type="button">
+            <svg class="wf" viewBox="0 0 20 28"><rect x="1" y="1" width="18" height="26" rx="2" class="wf-out"/><rect x="2.5" y="2.5" width="15" height="11" rx="1" class="wf-game"/><rect x="2.5" y="14.5" width="15" height="11" rx="1" class="wf-cam"/></svg>
+            <strong>Streamer 50/50</strong><span>50% Game · 50% Cam</span>
+          </button>
+          <button class="layout-card active" data-layout="split_70_30" type="button">
+            <svg class="wf" viewBox="0 0 20 28"><rect x="1" y="1" width="18" height="26" rx="2" class="wf-out"/><rect x="2.5" y="2.5" width="15" height="16" rx="1" class="wf-game"/><rect x="2.5" y="19.5" width="15" height="6" rx="1" class="wf-cam"/></svg>
+            <strong>Streamer 70/30</strong><span>70% Game · 30% Cam</span>
+          </button>
+          <button class="layout-card" data-layout="cam_top_30_70" type="button">
+            <svg class="wf" viewBox="0 0 20 28"><rect x="1" y="1" width="18" height="26" rx="2" class="wf-out"/><rect x="2.5" y="2.5" width="15" height="6" rx="1" class="wf-cam"/><rect x="2.5" y="9.5" width="15" height="16" rx="1" class="wf-game"/></svg>
+            <strong>Cam Top 30/70</strong><span>30% Cam · 70% Game</span>
+          </button>
+          <button class="layout-card" data-layout="cam_top_50_50" type="button">
+            <svg class="wf" viewBox="0 0 20 28"><rect x="1" y="1" width="18" height="26" rx="2" class="wf-out"/><rect x="2.5" y="2.5" width="15" height="11" rx="1" class="wf-cam"/><rect x="2.5" y="14.5" width="15" height="11" rx="1" class="wf-game"/></svg>
+            <strong>Cam Top 50/50</strong><span>50% Cam · 50% Game</span>
+          </button>
+          <button class="layout-card" data-layout="fill" type="button">
+            <svg class="wf" viewBox="0 0 20 28"><rect x="1" y="1" width="18" height="26" rx="2" class="wf-out"/><circle cx="10" cy="11" r="3.5" class="wf-cam"/><path d="M4.5 22c1-4 10-4 11 0" class="wf-out"/></svg>
+            <strong>Fill Speaker</strong><span>Track speaker</span>
+          </button>
+          <button class="layout-card" data-layout="fit" type="button">
+            <svg class="wf" viewBox="0 0 20 28"><rect x="1" y="1" width="18" height="26" rx="2" class="wf-out"/><rect x="2.5" y="8.5" width="15" height="11" rx="1" class="wf-cam"/></svg>
+            <strong>Fit</strong><span>Blur backdrop</span>
+          </button>
+          <button class="layout-card" data-layout="podcast" type="button">
+            <svg class="wf" viewBox="0 0 20 28"><rect x="1" y="1" width="18" height="26" rx="2" class="wf-out"/><circle cx="7" cy="12" r="2.6" class="wf-cam"/><circle cx="13" cy="15" r="2.6" class="wf-game"/></svg>
+            <strong>Podcast</strong><span>Sticky dual speaker</span>
+          </button>
         </div>
       </section>
 
       <section class="group">
         <div class="group-label">Caption Style</div>
-        <select id="captionStyle">
-          <option value="yellow">Bold Yellow</option>
-          <option value="green">Green Pop</option>
-          <option value="beast">Comic</option>
-          <option value="anton">Impact</option>
-          <option value="bebas">Tall</option>
-          <option value="clean">Clean White</option>
-          <option value="reveal">Build-up</option>
-        </select>
+        <div class="style-grid" id="styleGroup">
+          <button class="style-card active" data-style="yellow" type="button"><span class="sw" style="color:#FFF600">AB</span>Bold Yellow</button>
+          <button class="style-card" data-style="green" type="button"><span class="sw" style="color:#4DFF5C">AB</span>Green Pop</button>
+          <button class="style-card" data-style="beast" type="button"><span class="sw" style="color:#FFF600">POW</span>Comic</button>
+          <button class="style-card" data-style="anton" type="button"><span class="sw" style="color:#FF3B3B">BIG</span>Impact</button>
+          <button class="style-card" data-style="bebas" type="button"><span class="sw" style="color:#00E6FF">TALL</span>Tall</button>
+          <button class="style-card" data-style="clean" type="button"><span class="sw" style="color:#7AD2FF">Aa</span>Clean White</button>
+          <button class="style-card" data-style="reveal" type="button"><span class="sw" style="color:#FFE100">Pop</span>Build-up</button>
+        </div>
       </section>
 
-      <section class="group toggles">
-        <label><input id="optTrim" type="checkbox" /> Trim pauses & fillers</label>
-        <label><input id="optKeywords" type="checkbox" checked /> Highlight keywords</label>
-        <label><input id="optEmoji" type="checkbox" /> Emoji hints</label>
-        <label><input id="optHook" type="checkbox" checked /> Hook banner</label>
-        <label><input id="optThumb" type="checkbox" checked /> Gameplay thumbnail</label>
+      <section class="group">
+        <div class="group-label">Effects</div>
+        <div class="toggles-grid">
+          <label><input id="optTrim" type="checkbox" /> Trim pauses</label>
+          <label><input id="optKeywords" type="checkbox" checked /> Keywords</label>
+          <label><input id="optEmoji" type="checkbox" /> Emoji hints</label>
+          <label><input id="optHook" type="checkbox" checked /> Hook banner</label>
+          <label class="span-2"><input id="optThumb" type="checkbox" checked /> Gameplay-only thumbnail</label>
+        </div>
       </section>
 
       <section class="group">
@@ -138,6 +183,14 @@
     </aside>
 
     <section class="content">
+      <div id="setupBanner" class="setup-banner hidden">
+        <div class="setup-banner-text">
+          <strong>Finish setup before clipping</strong>
+          <span id="setupBannerDetail">Some AI models or runtimes haven't been downloaded yet.</span>
+        </div>
+        <button id="btnBannerSetup" class="primary-btn inline" type="button">Download &amp; Setup</button>
+      </div>
+
       <div class="content-head">
         <div>
           <h1>Library</h1>
@@ -158,7 +211,7 @@
   <div id="settingsModal" class="modal hidden" role="dialog" aria-modal="true">
     <div class="modal-card">
       <div class="modal-head">
-        <h2>App Settings <span id="appVersionBadge" class="version-badge">v2.1.1</span></h2>
+        <h2>App Settings <span id="appVersionBadge" class="version-badge">v2.1.2</span></h2>
         <button class="icon-btn" data-close="settingsModal" type="button">×</button>
       </div>
       <div class="form-grid">
@@ -201,15 +254,15 @@
           <input id="stOllamaModel" type="text" placeholder="qwen3.5:4b" />
         </label>
         <label>Gemini API key
-          <div style="display:flex;gap:6px;">
+          <div class="inline-field">
             <input id="stGeminiKey" type="password" placeholder="Leave blank to keep" />
-            <button id="btnClearGemini" class="ghost-btn" type="button" title="Clear Gemini key">Clear</button>
+            <button id="btnClearGemini" class="ghost-btn" type="button">Clear</button>
           </div>
         </label>
         <label>Claude API key
-          <div style="display:flex;gap:6px;">
+          <div class="inline-field">
             <input id="stClaudeKey" type="password" placeholder="Leave blank to keep" />
-            <button id="btnClearClaude" class="ghost-btn" type="button" title="Clear Claude key">Clear</button>
+            <button id="btnClearClaude" class="ghost-btn" type="button">Clear</button>
           </div>
         </label>
       </div>
@@ -227,18 +280,25 @@
     </div>
   </div>
 
-  <!-- Setup Modal -->
+  <!-- First-run System Setup Modal -->
   <div id="setupModal" class="modal hidden" role="dialog" aria-modal="true">
     <div class="modal-card">
       <div class="modal-head">
         <h2>System Setup</h2>
         <button class="icon-btn" data-close="setupModal" type="button">×</button>
       </div>
+      <p class="modal-sub">ClipHell downloads everything it needs locally so your videos stay private and run fast.</p>
       <div id="setupChecks" class="checks-list"></div>
-      <div id="setupProgress" class="info-box hidden"></div>
+      <div id="setupProgressWrap" class="hidden">
+        <div class="progress-bar lg"><div id="setupProgressBar" class="progress-fill" style="width:0%"></div></div>
+        <div id="setupProgressText" class="muted" style="margin-top:6px;"></div>
+      </div>
+      <div id="setupError" class="error-box hidden"></div>
       <div class="modal-foot">
-        <button class="ghost-btn" data-close="setupModal" type="button">Close</button>
-        <button id="btnPrepareEnv" class="primary-btn inline" type="button">Download / Prepare</button>
+        <button class="ghost-btn" data-close="setupModal" type="button">Later</button>
+        <div class="spacer"></div>
+        <button id="btnRecheckEnv" class="ghost-btn" type="button">Re-check</button>
+        <button id="btnPrepareEnv" class="primary-btn inline" type="button">Download Everything</button>
       </div>
     </div>
   </div>
@@ -256,7 +316,7 @@
           <input id="cookiesFile" type="file" accept=".txt,text/plain" />
         </label>
         <label class="full">Or import directly from browser
-          <div style="display:flex;gap:6px;">
+          <div class="inline-field">
             <select id="cookieBrowser">
               <option value="chrome">Chrome</option>
               <option value="edge">Edge</option>
@@ -264,7 +324,7 @@
               <option value="brave">Brave</option>
               <option value="safari">Safari</option>
             </select>
-            <button id="btnImportBrowserCookies" class="ghost-btn" type="button" style="white-space:nowrap;">Import</button>
+            <button id="btnImportBrowserCookies" class="ghost-btn" type="button">Import</button>
           </div>
         </label>
       </div>
@@ -332,7 +392,7 @@
           <input id="edHook" type="text" placeholder="Optional intro banner" />
         </label>
         <label class="full">Transcript preview
-          <div id="edTranscript" class="info-box mono" style="max-height:110px;overflow-y:auto;">Loading transcript…</div>
+          <div id="edTranscript" class="info-box mono scroll-box">Loading transcript…</div>
         </label>
       </div>
       <div class="modal-foot">
