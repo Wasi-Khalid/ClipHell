@@ -41,6 +41,10 @@ def test_filter_graph_uses_vstack_for_streamer_splits():
 
 @pytest.mark.skipif(not shutil.which("ffmpeg"), reason="ffmpeg not installed")
 def test_end_to_end_render_and_thumbnail(tmp_path: Path):
+    from cliphell import setup_check
+
+    if not setup_check.check_ffmpeg()["ok"]:
+        pytest.skip("ffmpeg lacks libass filter")
     src = tmp_path / "sample.mp4"
     subprocess.run([
         "ffmpeg", "-y", "-hide_banner", "-loglevel", "error",

@@ -105,6 +105,7 @@ def _stage_mac_tools() -> None:
                 copied[resolved] = base
                 dst_lib = lib_dir / base
                 shutil.copy2(resolved, dst_lib)
+                os.chmod(dst_lib, 0o755)
                 subprocess.run(
                     ["install_name_tool", "-id", f"@loader_path/{base}", str(dst_lib)],
                     check=True,

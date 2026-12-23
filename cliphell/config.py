@@ -51,10 +51,11 @@ def _extend_system_path() -> None:
         ])
 
     existing = [p for p in os.environ.get("PATH", "").split(os.pathsep) if p]
-    seen = set(existing)
-    prefix = [str(d) for d in candidates if d.is_dir() and str(d) not in seen]
-    if prefix:
-        os.environ["PATH"] = os.pathsep.join(prefix + existing)
+    front = [str(d) for d in candidates if d.is_dir()]
+    front_set = set(front)
+    rest = [p for p in existing if p not in front_set]
+    if front:
+        os.environ["PATH"] = os.pathsep.join(front + rest)
 
 
 APP_HOME: Path = _resolve_app_home()
