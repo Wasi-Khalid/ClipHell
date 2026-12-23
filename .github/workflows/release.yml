@@ -27,19 +27,13 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
-          cache: pip
-          cache-dependency-path: requirements*.txt
 
       - name: Install FFmpeg (libass) and Deno
         run: brew install ffmpeg-full deno
 
-      # ffmpeg-full is keg-only, so its binaries are NOT linked into /opt/homebrew/bin.
-      # The build script needs `ffmpeg`/`ffprobe` from the ffmpeg-full keg.
       - name: Put ffmpeg-full on PATH
         run: echo "$(brew --prefix ffmpeg-full)/bin" >> "$GITHUB_PATH"
 
-      # Belt-and-suspenders for `otool`: some runner images/paths can leave it
-      # outside the default PATH. A tiny wrapper delegates to `xcrun otool`.
       - name: Ensure otool resolves via xcrun
         run: |
           mkdir -p "$RUNNER_TEMP/bin"
@@ -50,18 +44,29 @@ jobs:
           chmod +x "$RUNNER_TEMP/bin/otool"
           echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
 
+      - name: Resolve version
+        id: ver
+        run: |
+          V="${GITHUB_REF_NAME#v}"
+          if [ "$GITHUB_REF_TYPE" != "tag" ]; then
+            V="$(python -c "import re, pathlib; print(re.search(r'version\\s*=\\s*\"([^\"]+)\"', pathlib.Path('pyproject.toml').read_text()).group(1))")"
+          fi
+          echo "version=$V" >> "$GITHUB_OUTPUT"
+
       - name: Install desktop dependencies
-        run: python -m pip install -r requirements-desktop.txt
+        run: |
+          python -m pip install --upgrade pip
+          pip install -e ".[desktop]"
 
       - name: Build macOS .app and .dmg
         env:
-          VANCROFT_VERSION: ${{ github.ref_name }}
+          CLIPHELL_VERSION: ${{ steps.ver.outputs.version }}
         run: python scripts/build_mac_dmg.py
 
       - uses: actions/upload-artifact@v4
         with:
-          name: Vancroft-macOS-dmg
-          path: dist/Vancroft-*-macOS-*.dmg
+          name: ClipHell-macOS-dmg
+          path: dist/ClipHell-v${{ steps.ver.outputs.version }}-macOS-arm64.dmg
           if-no-files-found: error
 
   build-windows:
@@ -73,28 +78,39 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
-          cache: pip
-          cache-dependency-path: requirements*.txt
 
-      - name: Install Inno Setup
-        run: choco install innosetup -y
+      - name: Install FFmpeg & Inno Setup
+        run: choco install ffmpeg innosetup -y --no-progress
+
+      - name: Resolve version
+        id: ver
+        shell: pwsh
+        run: |
+          $V = "${env:GITHUB_REF_NAME}".TrimStart("v")
+          if ("${env:GITHUB_REF_TYPE}" -ne "tag") {
+            $Toml = Get-Content pyproject.toml -Raw
+            if ($Toml -match 'version\s*=\s*"([^"]+)"') { $V = $Matches[1] }
+          }
+          "version=$V" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
 
       - name: Install desktop dependencies
-        run: python -m pip install -r requirements-desktop.txt
+        run: |
+          python -m pip install --upgrade pip
+          pip install -e ".[desktop]"
 
       - name: Build Windows .exe installer
         shell: pwsh
         env:
-          VANCROFT_VERSION: ${{ github.ref_name }}
-        run: ./scripts/build_win.ps1
+          CLIPHELL_VERSION: ${{ steps.ver.outputs.version }}
+        run: .\scripts\build_win.ps1
 
       - uses: actions/upload-artifact@v4
         with:
-          name: Vancroft-Windows-Setup
-          path: dist/Vancroft-*-Windows-x64-Setup.exe
+          name: ClipHell-Windows-Setup
+          path: dist/ClipHell-v${{ steps.ver.outputs.version }}-Windows-x64-Setup.exe
           if-no-files-found: error
 
-  release:
+  publish-release:
     needs: [build-macos, build-windows]
     if: startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-latest
@@ -107,7 +123,7 @@ jobs:
       - name: Write version.txt
         run: |
           {
-            echo "Vancroft ${GITHUB_REF_NAME}"
+            echo "ClipHell ${GITHUB_REF_NAME}"
             echo "Commit: ${GITHUB_SHA}"
             echo "Built: $(date -u +%Y-%m-%dT%H:%M:%SZ)"
           } > artifacts/version.txt
