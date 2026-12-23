@@ -1,0 +1,287 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Vancroft</title>
+  <link rel="stylesheet" href="/static/styles.css" />
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <img src="/static/vancroft-logo.png" alt="Vancroft" class="brand-logo" />
+    </div>
+    <div class="topbar-actions">
+      <button id="btnCookies" class="pill-btn" type="button">YouTube Cookies</button>
+      <button id="btnSettings" class="pill-btn" type="button">Settings</button>
+      <span id="engineBadge" class="status-pill">Loading…</span>
+      <div id="winControls" class="win-controls hidden">
+        <button id="winMin" class="win-btn" title="Minimize" aria-label="Minimize">
+          <svg viewBox="0 0 12 12"><rect x="1" y="5.5" width="10" height="1.2" /></svg>
+        </button>
+        <button id="winMax" class="win-btn" title="Maximize" aria-label="Maximize">
+          <svg viewBox="0 0 12 12"><rect x="1.5" y="1.5" width="9" height="9" fill="none" stroke="currentColor" stroke-width="1.2" /></svg>
+        </button>
+        <button id="winClose" class="win-btn win-close" title="Close" aria-label="Close">
+          <svg viewBox="0 0 12 12"><path d="M2 2l8 8M10 2L2 10" stroke="currentColor" stroke-width="1.3" /></svg>
+        </button>
+      </div>
+    </div>
+  </header>
+
+  <main class="workspace">
+    <aside class="sidebar">
+      <div class="segmented" role="tablist">
+        <button class="seg-btn active" data-source="url" type="button">YouTube URL</button>
+        <button class="seg-btn" data-source="file" type="button">Local File</button>
+      </div>
+
+      <div id="panelUrl" class="input-panel">
+        <input id="inputUrl" type="url" placeholder="https://youtube.com/watch?v=..." autocomplete="off" />
+      </div>
+      <div id="panelFile" class="input-panel hidden">
+        <input id="inputFile" type="file" accept="video/*" />
+      </div>
+
+      <button id="btnGenerate" class="primary-btn" type="button">Generate Clips</button>
+
+      <section class="group">
+        <div class="group-label">Presets</div>
+        <div class="preset-grid">
+          <button class="chip" data-preset="gaming_70_30" type="button">Gaming 70/30</button>
+          <button class="chip" data-preset="streamer_50_50" type="button">Streamer 50/50</button>
+          <button class="chip" data-preset="cam_top_30_70" type="button">Cam Top 30/70</button>
+          <button class="chip" data-preset="podcast" type="button">Podcast</button>
+          <button class="chip" data-preset="talking_head" type="button">Talking Head</button>
+        </div>
+      </section>
+
+      <section class="group row-2">
+        <div>
+          <div class="group-label">Clips</div>
+          <select id="clipCount">
+            <option value="1">1</option>
+            <option value="3" selected>3</option>
+            <option value="5">5</option>
+            <option value="8">8</option>
+          </select>
+        </div>
+        <div>
+          <div class="group-label">Length</div>
+          <select id="clipLength">
+            <option value="15,30">15–30s</option>
+            <option value="30,60" selected>30–60s</option>
+            <option value="45,60">45–60s</option>
+            <option value="60,90">60–90s</option>
+          </select>
+        </div>
+      </section>
+
+      <section class="group">
+        <div class="group-label">Aspect Ratio</div>
+        <div class="segmented" id="aspectGroup">
+          <button class="seg-btn active" data-aspect="9:16" type="button">9:16</button>
+          <button class="seg-btn" data-aspect="1:1" type="button">1:1</button>
+          <button class="seg-btn" data-aspect="16:9" type="button">16:9</button>
+        </div>
+      </section>
+
+      <section class="group">
+        <div class="group-label">Framing</div>
+        <div class="layout-grid" id="layoutGroup">
+          <button class="layout-card" data-layout="auto" type="button"><strong>Auto</strong><span>Smart fit</span></button>
+          <button class="layout-card" data-layout="split_50_50" type="button"><strong>Split 50/50</strong><span>Game / Cam</span></button>
+          <button class="layout-card active" data-layout="split_70_30" type="button"><strong>Split 70/30</strong><span>70% Game</span></button>
+          <button class="layout-card" data-layout="cam_top_30_70" type="button"><strong>Cam Top 30/70</strong><span>30% Top Cam</span></button>
+          <button class="layout-card" data-layout="fill" type="button"><strong>Fill Speaker</strong><span>Track face</span></button>
+          <button class="layout-card" data-layout="fit" type="button"><strong>Fit</strong><span>Blur frame</span></button>
+          <button class="layout-card" data-layout="podcast" type="button"><strong>Podcast</strong><span>Sticky speaker</span></button>
+        </div>
+      </section>
+
+      <section class="group">
+        <div class="group-label">Caption Style</div>
+        <select id="captionStyle">
+          <option value="yellow">Bold Yellow</option>
+          <option value="green">Green Pop</option>
+          <option value="beast">Comic</option>
+          <option value="anton">Impact</option>
+          <option value="bebas">Tall</option>
+          <option value="clean">Clean White</option>
+          <option value="reveal">Build-up</option>
+        </select>
+      </section>
+
+      <section class="group toggles">
+        <label><input id="optTrim" type="checkbox" /> Trim pauses & fillers</label>
+        <label><input id="optKeywords" type="checkbox" checked /> Highlight keywords</label>
+        <label><input id="optEmoji" type="checkbox" /> Emoji hints</label>
+        <label><input id="optHook" type="checkbox" checked /> Hook banner</label>
+        <label><input id="optThumb" type="checkbox" checked /> Gameplay thumbnail</label>
+      </section>
+
+      <section class="group">
+        <div class="group-label">Moment Focus (optional)</div>
+        <textarea id="optPrompt" rows="2" placeholder="e.g. funny reactions or clutch plays"></textarea>
+      </section>
+    </aside>
+
+    <section class="content">
+      <div class="content-head">
+        <div>
+          <h1>Library</h1>
+          <span id="libraryMeta" class="muted">0 videos · 0 clips</span>
+        </div>
+        <div class="filter-tabs" id="filterTabs">
+          <button class="tab active" data-filter="all" type="button">All</button>
+          <button class="tab" data-filter="active" type="button">Active</button>
+          <button class="tab" data-filter="ready" type="button">Ready</button>
+          <button class="tab" data-filter="failed" type="button">Failed</button>
+        </div>
+      </div>
+      <div id="jobsList" class="jobs-list"></div>
+    </section>
+  </main>
+
+  <!-- Settings Modal -->
+  <div id="settingsModal" class="modal hidden" role="dialog" aria-modal="true">
+    <div class="modal-card">
+      <div class="modal-head">
+        <h2>App Settings <span id="appVersionBadge" class="version-badge">v2.0.0</span></h2>
+        <button class="icon-btn" data-close="settingsModal" type="button">×</button>
+      </div>
+      <div class="form-grid">
+        <label>AI moment engine
+          <select id="stProvider">
+            <option value="">Auto</option>
+            <option value="ollama">Local Ollama</option>
+            <option value="gemini">Gemini API</option>
+            <option value="claude">Claude API</option>
+            <option value="none">Heuristic (No AI)</option>
+          </select>
+        </label>
+        <label>Whisper model
+          <select id="stWhisperModel">
+            <option value="tiny.en">tiny.en (fastest)</option>
+            <option value="base.en">base.en</option>
+            <option value="distil-small.en">distil-small.en (default)</option>
+            <option value="small.en">small.en</option>
+            <option value="distil-medium.en">distil-medium.en</option>
+            <option value="medium.en">medium.en</option>
+            <option value="large-v3-turbo">large-v3-turbo</option>
+          </select>
+        </label>
+        <label>Whisper device
+          <select id="stWhisperDevice">
+            <option value="auto">Auto</option>
+            <option value="cpu">CPU</option>
+            <option value="cuda">CUDA (NVIDIA)</option>
+          </select>
+        </label>
+        <label>Beam size
+          <select id="stBeam">
+            <option value="1">1 (Fastest)</option>
+            <option value="2">2</option>
+            <option value="3">3</option>
+            <option value="5">5 (Accurate)</option>
+          </select>
+        </label>
+        <label class="full">Ollama model
+          <input id="stOllamaModel" type="text" placeholder="qwen3.5:4b" />
+        </label>
+        <label>Gemini API key
+          <input id="stGeminiKey" type="password" placeholder="Leave blank to keep" />
+        </label>
+        <label>Claude API key
+          <input id="stClaudeKey" type="password" placeholder="Leave blank to keep" />
+        </label>
+      </div>
+      <div id="gpuStatusLine" class="info-box">Checking hardware…</div>
+      <div class="info-row">
+        <span id="dataDirLabel" class="muted mono"></span>
+        <button id="btnOpenDataDir" class="ghost-btn" type="button">Open folder</button>
+      </div>
+      <div class="modal-foot">
+        <button id="btnOpenSetup" class="ghost-btn" type="button">System setup</button>
+        <div class="spacer"></div>
+        <button class="ghost-btn" data-close="settingsModal" type="button">Close</button>
+        <button id="btnSaveSettings" class="primary-btn inline" type="button">Save</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Setup Modal -->
+  <div id="setupModal" class="modal hidden" role="dialog" aria-modal="true">
+    <div class="modal-card">
+      <div class="modal-head">
+        <h2>System Setup</h2>
+        <button class="icon-btn" data-close="setupModal" type="button">×</button>
+      </div>
+      <div id="setupChecks" class="checks-list"></div>
+      <div id="setupProgress" class="info-box hidden"></div>
+      <div class="modal-foot">
+        <button class="ghost-btn" data-close="setupModal" type="button">Close</button>
+        <button id="btnPrepareEnv" class="primary-btn inline" type="button">Download / Prepare</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Cookies Modal -->
+  <div id="cookiesModal" class="modal hidden" role="dialog" aria-modal="true">
+    <div class="modal-card">
+      <div class="modal-head">
+        <h2>YouTube Cookies</h2>
+        <button class="icon-btn" data-close="cookiesModal" type="button">×</button>
+      </div>
+      <div id="cookiesStatusBox" class="info-box">Checking cookies…</div>
+      <div class="form-grid">
+        <label class="full">Upload Netscape cookies.txt (auto-filters files &gt; 1 MB)
+          <input id="cookiesFile" type="file" accept=".txt,text/plain" />
+        </label>
+      </div>
+      <div class="modal-foot">
+        <button id="btnClearCookies" class="ghost-btn" type="button">Clear</button>
+        <button id="btnYtSignin" class="ghost-btn hidden" type="button">Sign in to YouTube</button>
+        <div class="spacer"></div>
+        <button class="ghost-btn" data-close="cookiesModal" type="button">Close</button>
+        <button id="btnUploadCookies" class="primary-btn inline" type="button">Upload</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Thumbnail Modal -->
+  <div id="thumbModal" class="modal hidden" role="dialog" aria-modal="true">
+    <div class="modal-card">
+      <div class="modal-head">
+        <h2>Edit Thumbnail</h2>
+        <button class="icon-btn" data-close="thumbModal" type="button">×</button>
+      </div>
+      <div class="form-grid">
+        <label class="full">Headline
+          <input id="thHeadline" type="text" />
+        </label>
+        <label>Style
+          <select id="thStyle">
+            <option value="bold_yellow">Bold Yellow</option>
+            <option value="clean_white">Clean White</option>
+            <option value="impact_red">Impact Red</option>
+          </select>
+        </label>
+        <label>Position
+          <select id="thPosition">
+            <option value="bottom">Bottom</option>
+            <option value="middle">Middle</option>
+            <option value="top">Top</option>
+          </select>
+        </label>
+      </div>
+      <div class="modal-foot">
+        <button class="ghost-btn" data-close="thumbModal" type="button">Cancel</button>
+        <button id="btnRenderThumb" class="primary-btn inline" type="button">Regenerate</button>
+      </div>
+    </div>
+  </div>
+
+  <script src="/static/app.js"></script>
+</body>
+</html>

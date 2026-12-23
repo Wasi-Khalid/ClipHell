@@ -1,0 +1,12 @@
+__pycache__/
+*.py[cod]
+*.so
+.venv/
+venv/
+.env
+data/
+dist/
+build/
+*.spec
+.pytest_cache/
+.DS_Store

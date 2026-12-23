@@ -1,0 +1,68 @@
+import shutil
+import subprocess
+from pathlib import Path
+
+import pytest
+
+from vancroft import reframing, thumbnails
+from vancroft.reframing import PixelRect
+from vancroft.trim import TimedWord
+
+
+def test_gameplay_crop_excludes_corner_webcam():
+    cam = PixelRect(x=1400, y=760, w=520, h=320)
+    game = reframing.gameplay_crop_rect(1920, 1080, cam)
+    assert game.x + game.w <= cam.x
+    assert game.w >= 1100
+
+
+def test_resolve_layout_supports_all_split_and_cam_top_modes():
+    for mode in ("split_50_50", "split_70_30", "split_30_70", "cam_top_30_70", "cam_top_50_50", "fit", "fill", "podcast"):
+        resolved, _cam = reframing.resolve_layout(mode, [], 1920, 1080, 1080, 1920)
+        assert resolved == mode
+
+    # Landscape output falls back cleanly from vertical split to fill
+    resolved_land, _ = reframing.resolve_layout("split_70_30", [], 1920, 1080, 1920, 1080)
+    assert resolved_land == "fill"
+
+
+def test_filter_graph_uses_vstack_for_streamer_splits():
+    cam = PixelRect(1400, 760, 500, 280)
+    fg_bot, _ = reframing.build_filter_graph(
+        "split_70_30", 1920, 1080, 1080, 1920, cam_rect=cam, speaker_x=0.5
+    )
+    assert "[gpanel][cpanel]vstack=inputs=2" in fg_bot
+
+    fg_top, _ = reframing.build_filter_graph(
+        "cam_top_30_70", 1920, 1080, 1080, 1920, cam_rect=cam, speaker_x=0.5
+    )
+    assert "[cpanel][gpanel]vstack=inputs=2" in fg_top
+
+
+@pytest.mark.skipif(not shutil.which("ffmpeg"), reason="ffmpeg not installed")
+def test_end_to_end_render_and_thumbnail(tmp_path: Path):
+    src = tmp_path / "sample.mp4"
+    subprocess.run([
+        "ffmpeg", "-y", "-hide_banner", "-loglevel", "error",
+        "-f", "lavfi", "-i", "testsrc=duration=3:size=1280x720:rate=30",
+        "-f", "lavfi", "-i", "sine=frequency=440:duration=3",
+        "-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "aac", str(src),
+    ], check=True)
+
+    words = [TimedWord("Clutch", 0.2, 0.7), TimedWord("play!", 0.8, 1.4)]
+    out_clip = tmp_path / "clip.mp4"
+    info = reframing.render_clip(
+        src, out_clip, 0.0, 2.5, words, aspect="9:16", layout="split_70_30", style="reveal", hook_text="WATCH"
+    )
+    assert out_clip.is_file() and out_clip.stat().st_size > 1000
+    assert info["width"] == 1080 and info["height"] == 1920
+
+    out_thumb = tmp_path / "thumb.jpg"
+    cam = PixelRect(900, 480, 360, 220)
+    thumbnails.render_thumbnail(src, out_thumb, 0.0, 2.5, headline="INSANE WIN", cam_rect=cam)
+    assert out_thumb.is_file() and out_thumb.stat().st_size > 1000
+    import cv2
+
+    img = cv2.imread(str(out_thumb))
+    assert img is not None
+    assert img.shape[1] == 1080 and img.shape[0] == 1920

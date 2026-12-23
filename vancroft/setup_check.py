@@ -1,0 +1,264 @@
+"""Environment readiness checks and one-click model/CUDA runtime setup."""
+from __future__ import annotations
+
+import os
+import shutil
+import subprocess
+import tempfile
+import threading
+import urllib.request
+import zipfile
+from pathlib import Path
+from typing import Optional
+
+import requests
+
+from . import cancel, config
+
+_lock = threading.Lock()
+_task_state: dict = {
+    "running": False,
+    "step": "",
+    "progress": 0,
+    "message": "",
+    "error": None,
+}
+
+CUDA_WHEEL_PACKAGES: tuple[str, ...] = (
+    "nvidia-cublas-cu12",
+    "nvidia-cuda-runtime-cu12",
+)
+
+
+def _update_task(**fields) -> None:
+    with _lock:
+        _task_state.update(fields)
+
+
+def get_task_state() -> dict:
+    with _lock:
+        return dict(_task_state)
+
+
+def check_ffmpeg() -> dict:
+    ff = shutil.which("ffmpeg")
+    fp = shutil.which("ffprobe")
+    if not ff or not fp:
+        return {"ok": False, "detail": "ffmpeg or ffprobe not found on PATH"}
+    try:
+        res = subprocess.run(
+            [ff, "-filters"],
+            capture_output=True,
+            text=True,
+            timeout=5,
+            creationflags=cancel.popen_flags(),
+        )
+        has_ass = " ass " in res.stdout or " subtitles " in res.stdout
+    except Exception:
+        has_ass = False
+    if not has_ass:
+        return {"ok": False, "detail": "ffmpeg is missing libass (ass/subtitles filters)"}
+    return {"ok": True, "detail": "Ready (libass enabled)"}
+
+
+def check_js_runtime() -> dict:
+    if shutil.which("deno"):
+        return {"ok": True, "runtime": "deno", "detail": "Deno ready"}
+    if shutil.which("node"):
+        return {"ok": True, "runtime": "node", "detail": "Node.js ready"}
+    return {"ok": False, "runtime": None, "detail": "Deno/Node not installed (optional YouTube fallback)"}
+
+
+def is_whisper_cached(model_name: str) -> bool:
+    try:
+        from faster_whisper.utils import download_model
+
+        download_model(
+            model_name,
+            local_files_only=True,
+            cache_dir=str(config.MODELS_DIR / "whisper"),
+        )
+        return True
+    except Exception:
+        return False
+
+
+def list_ollama_tags(ollama_url: str) -> tuple[bool, list[str]]:
+    try:
+        resp = requests.get(f"{ollama_url}/api/tags", timeout=1.5)
+        if resp.status_code != 200:
+            return False, []
+        names = [str(m.get("name", "")) for m in resp.json().get("models", []) if m.get("name")]
+        return True, names
+    except Exception:
+        return False, []
+
+
+def _tag_matches(target: str, installed: list[str]) -> bool:
+    t = target.strip().lower()
+    if not t:
+        return False
+    return any(n.lower() == t or (":" not in t and n.lower() == f"{t}:latest") for n in installed)
+
+
+def check_environment() -> dict:
+    settings = config.load_runtime_settings()
+    ff = check_ffmpeg()
+    js = check_js_runtime()
+    whisper_ok = is_whisper_cached(settings.whisper_model)
+
+    provider = config.resolve_ai_provider()
+    ollama_exe = settings.ollama_exe
+    ollama_installed = bool(ollama_exe and os.path.exists(ollama_exe))
+    ollama_running, tags = list_ollama_tags(settings.ollama_url)
+    llm_ready = _tag_matches(settings.ollama_model, tags) if ollama_running else False
+
+    if provider in ("gemini", "claude"):
+        ai = {
+            "provider": provider,
+            "model": settings.gemini_model if provider == "gemini" else settings.claude_model,
+            "ok": True,
+            "ollama_installed": ollama_installed,
+            "ollama_running": ollama_running,
+            "model_ready": True,
+            "detail": f"Configured via {provider.title()} API key",
+        }
+    elif provider == "ollama":
+        ai = {
+            "provider": "ollama",
+            "model": settings.ollama_model,
+            "ok": ollama_running and llm_ready,
+            "ollama_installed": ollama_installed,
+            "ollama_running": ollama_running,
+            "model_ready": llm_ready,
+            "detail": (
+                "Ready"
+                if (ollama_running and llm_ready)
+                else ("Ollama not running" if ollama_installed else "Ollama not installed")
+            ),
+        }
+    else:
+        ai = {
+            "provider": "heuristic",
+            "model": "built-in",
+            "ok": True,
+            "ollama_installed": ollama_installed,
+            "ollama_running": ollama_running,
+            "model_ready": True,
+            "detail": "Heuristic moment detection active",
+        }
+
+    cuda_ok = config.is_cuda_available()
+    cuda_needed = config.needs_cuda_runtime()
+    dev, ctype = config.resolve_whisper_runtime(settings.whisper_device)
+    return {
+        "app_version": config.APP_VERSION,
+        "ready": bool(ff["ok"] and whisper_ok and ai["ok"]),
+        "ffmpeg": ff,
+        "js_runtime": js,
+        "whisper": {
+            "model": settings.whisper_model,
+            "ok": whisper_ok,
+            "runtime": f"{dev} ({ctype})",
+            "detail": "Cached locally" if whisper_ok else "Model download required",
+        },
+        "cuda": {
+            "available": cuda_ok,
+            "needs_runtime": cuda_needed,
+            "detail": (
+                "CUDA 12 ready"
+                if cuda_ok
+                else ("NVIDIA GPU detected — CUDA 12 runtime install needed" if cuda_needed else "CPU mode")
+            ),
+        },
+        "ai": ai,
+        "task": get_task_state(),
+    }
+
+
+def _download_cuda_runtime_windows() -> None:
+    """Download official win_amd64 CUDA 12 wheels from PyPI and extract DLLs."""
+    config.CUDA_BIN_DIR.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory() as tmp:
+        for idx, pkg in enumerate(CUDA_WHEEL_PACKAGES):
+            _update_task(
+                step="cuda",
+                progress=10 + idx * 25,
+                message=f"Downloading {pkg} runtime wheel…",
+            )
+            meta = requests.get(f"https://pypi.org/pypi/{pkg}/json", timeout=30).json()
+            wheel_url: Optional[str] = None
+            for file_info in meta.get("urls", []):
+                fname = str(file_info.get("filename", ""))
+                if fname.endswith(".whl") and "win_amd64" in fname:
+                    wheel_url = str(file_info["url"])
+                    break
+            if not wheel_url:
+                raise RuntimeError(f"Could not locate win_amd64 wheel for {pkg}")
+            whl_path = Path(tmp) / f"{pkg}.whl"
+            urllib.request.urlretrieve(wheel_url, str(whl_path))
+            with zipfile.ZipFile(whl_path, "r") as zf:
+                for member in zf.namelist():
+                    if member.lower().endswith(".dll"):
+                        dest = config.CUDA_BIN_DIR / Path(member).name
+                        with zf.open(member) as src, dest.open("wb") as dst:
+                            shutil.copyfileobj(src, dst)
+    config.register_cuda_dll_dir()
+
+
+def start_prepare(
+    *,
+    install_ollama: bool = False,
+    pull_llm: bool = True,
+    download_whisper: bool = True,
+    install_cuda: bool = False,
+) -> dict:
+    with _lock:
+        if _task_state["running"]:
+            return dict(_task_state)
+        _task_state.update({
+            "running": True,
+            "step": "starting",
+            "progress": 5,
+            "message": "Starting setup…",
+            "error": None,
+        })
+
+    def _worker() -> None:
+        settings = config.load_runtime_settings()
+        try:
+            if install_cuda and os.name == "nt":
+                _download_cuda_runtime_windows()
+
+            if download_whisper:
+                _update_task(
+                    step="whisper",
+                    progress=55,
+                    message=f"Downloading Whisper model ({settings.whisper_model})…",
+                )
+                from faster_whisper.utils import download_model
+
+                cache = config.MODELS_DIR / "whisper"
+                cache.mkdir(parents=True, exist_ok=True)
+                download_model(settings.whisper_model, cache_dir=str(cache))
+
+            if pull_llm and config.resolve_ai_provider() == "ollama":
+                _update_task(
+                    step="llm",
+                    progress=80,
+                    message=f"Pulling Ollama model ({settings.ollama_model})…",
+                )
+                resp = requests.post(
+                    f"{settings.ollama_url}/api/pull",
+                    json={"name": settings.ollama_model, "stream": False},
+                    timeout=900,
+                )
+                if resp.status_code != 200:
+                    raise RuntimeError(f"Ollama pull failed: HTTP {resp.status_code}")
+
+            _update_task(running=False, step="done", progress=100, message="Setup complete", error=None)
+        except Exception as exc:
+            _update_task(running=False, step="error", progress=0, message="Setup failed", error=str(exc))
+
+    threading.Thread(target=_worker, daemon=True, name="vancroft-setup").start()
+    return get_task_state()

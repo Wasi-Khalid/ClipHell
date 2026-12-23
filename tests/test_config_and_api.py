@@ -1,0 +1,62 @@
+from fastapi.testclient import TestClient
+
+from vancroft import config, setup_check
+from vancroft.api import app
+from vancroft.desktop import DesktopApi
+
+
+def test_same_origin_middleware_blocks_cross_origin():
+    client = TestClient(app)
+    resp = client.get("/api/status", headers={"Origin": "https://evil.example"})
+    assert resp.status_code == 403
+
+
+def test_same_origin_allows_matching_origin():
+    client = TestClient(app)
+    resp = client.get("/api/status", headers={"Origin": "http://testserver"})
+    assert resp.status_code == 200
+    body = resp.json()
+    assert body["ok"] is True
+    assert "app_version" in body
+
+
+def test_index_disables_caching():
+    client = TestClient(app)
+    resp = client.get("/")
+    assert resp.status_code == 200
+    cc = resp.headers.get("cache-control", "")
+    assert "no-store" in cc
+    assert "max-age=0" in cc
+
+
+def test_config_whisper_lineup_and_provider_precedence(monkeypatch, tmp_path):
+    monkeypatch.setattr(config, "ENV_PATH", tmp_path / ".env")
+    for k in ("AI_PROVIDER", "GEMINI_API_KEY", "GOOGLE_API_KEY", "ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN"):
+        monkeypatch.delenv(k, raising=False)
+
+    assert "distil-small.en" in config.WHISPER_MODELS
+    assert "large-v3-turbo" in config.WHISPER_MODELS
+
+    monkeypatch.setenv("GEMINI_API_KEY", "g-test")
+    assert config.resolve_ai_provider() == "gemini"
+
+    monkeypatch.setenv("AI_PROVIDER", "none")
+    assert config.resolve_ai_provider() is None
+
+    updated = config.update_settings(whisper_model="small.en", whisper_beam_size=3, ai_provider="auto")
+    assert updated["whisper_model"] == "small.en"
+    assert updated["whisper_beam_size"] == 3
+    assert updated["active_provider"] == "gemini"
+
+
+def test_desktop_suggested_filename_preserves_extensions():
+    assert DesktopApi._suggested_filename("/media/abc/clip_01.mp4", "download") == "clip_01.mp4"
+    assert DesktopApi._suggested_filename("/media/abc/clip_01_thumb.jpg", "") == "clip_01_thumb.jpg"
+    assert DesktopApi._suggested_filename("/api/jobs/abc/zip", "download") == "vancroft-clips.zip"
+    assert DesktopApi._suggested_filename("/media/abc/out", "my_clip") == "my_clip.mp4"
+
+
+def test_setup_check_structure():
+    env = setup_check.check_environment()
+    for key in ("ready", "ffmpeg", "js_runtime", "whisper", "cuda", "ai", "task"):
+        assert key in env
