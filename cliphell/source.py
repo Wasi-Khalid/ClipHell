@@ -56,19 +56,28 @@ def is_bot_check_error(message: str) -> bool:
     return any(p in low for p in _BOT_PATTERNS)
 
 
+def _strip_httponly(line: str) -> tuple[str, str] | None:
+    s = line.strip()
+    if s.startswith("#HttpOnly_"):
+        return "#HttpOnly_", s[len("#HttpOnly_"):]
+    if not s or s.startswith("#"):
+        return None
+    return "", s
+
+
 def filter_youtube_netscape(raw_text: str) -> str:
     """Keep only Netscape header lines plus youtube.com/google.com entries."""
     out = ["# Netscape HTTP Cookie File"]
     for line in raw_text.splitlines():
-        stripped = line.strip()
-        if not stripped or stripped.startswith("#"):
+        parsed = _strip_httponly(line)
+        if not parsed:
             continue
-        cols = stripped.split("\t")
+        prefix, body = parsed
+        cols = body.split("\t")
         if len(cols) < 7:
             continue
-        domain = cols[0].lower()
-        if "youtube.com" in domain or "google.com" in domain:
-            out.append("\t".join(cols[:7]))
+        if _is_yt_or_google_domain(cols[0]):
+            out.append(prefix + "\t".join(cols[:7]))
     return "\n".join(out) + "\n"
 
 
@@ -78,21 +87,21 @@ def validate_cookies_text(raw_text: str) -> tuple[bool, str]:
     if len(data) > MAX_COOKIES_BYTES:
         return False, "Cookies file exceeds the 1 MB limit. Filter it to youtube.com/google.com entries first."
 
-    lines = [ln for ln in raw_text.splitlines() if ln.strip() and not ln.strip().startswith("#")]
-    if not lines:
+    entries = [p for ln in raw_text.splitlines() if (p := _strip_httponly(ln)) is not None]
+    if not entries:
         return False, "Cookies file is empty or missing Netscape cookie entries."
 
     valid_rows = 0
     yt_login_found = False
-    for line in lines:
-        cols = line.split("\t")
+    for _prefix, body in entries:
+        cols = body.split("\t")
         if len(cols) < 7:
             continue
         valid_rows += 1
-        domain = cols[0].strip().lower()
+        domain = cols[0].strip().lstrip(".").lower()
         name = cols[5].strip()
         value = cols[6].strip()
-        if "youtube.com" in domain and name in REQUIRED_YT_LOGIN_COOKIES and value:
+        if (domain == "youtube.com" or domain.endswith(".youtube.com")) and name in REQUIRED_YT_LOGIN_COOKIES and value:
             yt_login_found = True
 
     if valid_rows == 0:
@@ -131,6 +140,36 @@ def save_cookies_text(raw_text: str) -> tuple[bool, str]:
     return True, msg
 
 
+def _cookie_epoch(expires) -> int:
+    import time
+    from datetime import datetime
+    from email.utils import parsedate_to_datetime
+
+    fallback = int(time.time()) + 86400 * 30
+    if not expires:
+        return fallback
+    if isinstance(expires, (int, float)):
+        return int(expires) if expires > 0 else fallback
+    if isinstance(expires, datetime):
+        return int(expires.timestamp())
+    s = str(expires).strip()
+    if s.isdigit():
+        return int(s) if int(s) > 0 else fallback
+    try:
+        return int(parsedate_to_datetime(s).timestamp())
+    except Exception:
+        try:
+            # Cocoa NSDate string, e.g. "2027-01-01 00:00:00 +0000"
+            return int(datetime.strptime(s[:19], "%Y-%m-%d %H:%M:%S").timestamp())
+        except Exception:
+            return fallback
+
+
+def _is_yt_or_google_domain(domain: str) -> bool:
+    clean = domain.lstrip(".").lower()
+    return any(clean == d or clean.endswith("." + d) for d in ("youtube.com", "google.com"))
+
+
 def save_webview_cookies(cookie_rows: Iterable[dict]) -> tuple[bool, str]:
     """Serialize cookies captured from an embedded browser into Netscape format."""
     lines = ["# Netscape HTTP Cookie File"]
@@ -140,45 +179,51 @@ def save_webview_cookies(cookie_rows: Iterable[dict]) -> tuple[bool, str]:
         value = str(row.get("value", "")).strip()
         if not domain or not name:
             continue
-        if "youtube.com" not in domain.lower() and "google.com" not in domain.lower():
+        if not _is_yt_or_google_domain(domain):
             continue
         flag = "TRUE" if domain.startswith(".") else "FALSE"
         path = str(row.get("path", "/") or "/")
         secure = "TRUE" if row.get("secure", False) else "FALSE"
-        exp_raw = row.get("expires", 0) or 0
-        try:
-            expires = str(max(0, int(float(exp_raw))))
-        except (TypeError, ValueError):
-            expires = "0"
-        lines.append("\t".join((domain, flag, path, secure, expires, name, value)))
+        expires = str(_cookie_epoch(row.get("expires", 0)))
+        prefix = "#HttpOnly_" if row.get("httponly") else ""
+        lines.append("\t".join((f"{prefix}{domain}", flag, path, secure, expires, name, value)))
     return save_cookies_text("\n".join(lines) + "\n")
 
 
 def import_browser_cookies(browser: str) -> tuple[bool, str]:
+    import http.cookiejar
+
     allowed = {"chrome", "chromium", "edge", "firefox", "brave", "safari", "opera", "vivaldi"}
     key = browser.strip().lower()
     if key not in allowed:
         return False, f"Unsupported browser: {browser}"
     try:
-        import yt_dlp
+        from yt_dlp.cookies import extract_cookies_from_browser
 
-        ydl_opts = {
-            "quiet": True,
-            "no_warnings": True,
-            "cookiesfrombrowser": (key,),
-            "cookiefile": str(config.COOKIES_PATH),
-        }
-        with yt_dlp.YoutubeDL(ydl_opts) as ydl:
-            ydl.cookiejar.save(str(config.COOKIES_PATH), ignore_discard=True, ignore_expires=True)
+        jar = extract_cookies_from_browser(key)
     except Exception as exc:
         return False, f"Could not import cookies from {key}: {exc}"
-    if not config.COOKIES_PATH.is_file():
-        return False, f"No cookies exported from {key}."
-    raw = config.COOKIES_PATH.read_text(encoding="utf-8", errors="replace")
-    ok, msg = save_cookies_text(raw)
-    if not ok:
-        config.COOKIES_PATH.unlink(missing_ok=True)
-    return ok, msg
+
+    config.COOKIES_PATH.parent.mkdir(parents=True, exist_ok=True)
+    tmp = config.COOKIES_PATH.with_suffix(".tmp")
+    out_jar = http.cookiejar.MozillaCookieJar(str(tmp))
+    yt_auth = False
+    for c in jar:
+        dom = (c.domain or "").lstrip(".").lower()
+        if _is_yt_or_google_domain(dom):
+            out_jar.set_cookie(c)
+            if (dom == "youtube.com" or dom.endswith(".youtube.com")) and c.name in REQUIRED_YT_LOGIN_COOKIES and c.value:
+                yt_auth = True
+    if not yt_auth:
+        tmp.unlink(missing_ok=True)
+        return False, f"No signed-in youtube.com session found in {key.title()}. Sign in there first."
+    out_jar.save(ignore_discard=True, ignore_expires=True)
+    try:
+        os.chmod(tmp, 0o600)
+    except OSError:
+        pass
+    os.replace(tmp, config.COOKIES_PATH)
+    return True, f"Imported YouTube cookies from {key.title()}"
 
 
 def probe_media(video_path: Path) -> tuple[float, int, int]:

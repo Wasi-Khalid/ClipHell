@@ -648,6 +648,10 @@ def create_job(req: JobCreateRequest):
     return _decorate_job(job)
 
 
+_ALLOWED_VIDEO_EXTS = {".mp4", ".mov", ".mkv", ".webm", ".avi", ".m4v"}
+_MAX_UPLOAD_BYTES = 8 * 1024**3
+
+
 @app.post("/api/jobs/upload")
 def upload_job(
     file: UploadFile = File(...),
@@ -668,6 +672,9 @@ def upload_job(
     thumbnail: bool = Form(True),
 ):
     safe_name = Path(file.filename or "upload.mp4").name
+    ext = Path(safe_name).suffix.lower() or ".mp4"
+    if ext not in _ALLOWED_VIDEO_EXTS:
+        raise HTTPException(status_code=400, detail="Unsupported video format. Use mp4, mov, mkv, webm, avi, or m4v.")
     clean_folder = _normalize_folder(folder)
     opts = {
         "url": "",
@@ -689,9 +696,24 @@ def upload_job(
     }
     job = _new_job_record("local", opts["title"], opts, folder=clean_folder)
     jdir = config.JOBS_DIR / job["id"]
-    dest = jdir / f"source{Path(safe_name).suffix or '.mp4'}"
-    with dest.open("wb") as fh:
-        shutil.copyfileobj(file.file, fh, length=4 * 1024 * 1024)
+    dest = jdir / f"source{ext}"
+    written = 0
+    try:
+        with dest.open("wb") as fh:
+            while True:
+                chunk = file.file.read(4 * 1024 * 1024)
+                if not chunk:
+                    break
+                written += len(chunk)
+                if written > _MAX_UPLOAD_BYTES:
+                    raise HTTPException(status_code=413, detail="File exceeds the 8 GB upload limit.")
+                fh.write(chunk)
+    except BaseException:
+        with _jobs_lock:
+            _deleted_jobs.add(job["id"])
+            _jobs_cache.pop(job["id"], None)
+        shutil.rmtree(jdir, ignore_errors=True)
+        raise
     _executor.submit(_execute_job, job["id"], opts, dest)
     return _decorate_job(job)
 
@@ -1015,7 +1037,10 @@ def get_cookies_status():
 
 @app.post("/api/cookies")
 async def upload_cookies(file: UploadFile = File(...)):
-    raw = (await file.read()).decode("utf-8", errors="replace")
+    data = await file.read(source.MAX_COOKIES_BYTES + 1)
+    if len(data) > source.MAX_COOKIES_BYTES:
+        raise HTTPException(status_code=413, detail="Cookies file is too large (limit 1 MB).")
+    raw = data.decode("utf-8", errors="replace")
     ok, msg = source.save_cookies_text(raw)
     if not ok:
         raise HTTPException(status_code=400, detail=msg)
@@ -1057,11 +1082,13 @@ def disconnect_youtube():
 
 @app.post("/api/jobs/{job_id}/clips/{index}/youtube")
 def publish_youtube_clip(job_id: str, index: int, req: PublishClipRequest):
+    jdir = _job_dir(job_id)
     job = _get_job_or_404(job_id)
     clip = next((c for c in job.get("clips", []) if c.get("index") == index), None)
     if not clip:
         raise HTTPException(status_code=404, detail="Clip not found")
-    video_path = config.JOBS_DIR / job_id / (req.clip_video or clip["filename"])
+    safe_name = Path(req.clip_video or clip["filename"]).name
+    video_path = jdir / safe_name
     if not video_path.is_file():
         raise HTTPException(status_code=404, detail="Clip file missing")
     meta = youtube.build_metadata(

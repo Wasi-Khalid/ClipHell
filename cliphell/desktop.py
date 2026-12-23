@@ -144,7 +144,8 @@ class DesktopApi:
                             "domain": morsel.get("domain", ""),
                             "path": morsel.get("path", "/") or "/",
                             "secure": bool(morsel.get("secure")),
-                            "expires": 0,
+                            "httponly": bool(morsel.get("httponly")),
+                            "expires": morsel.get("expires", ""),
                         })
                 elif isinstance(item, Morsel):
                     rows.append({
@@ -153,7 +154,8 @@ class DesktopApi:
                         "domain": item.get("domain", ""),
                         "path": item.get("path", "/") or "/",
                         "secure": bool(item.get("secure")),
-                        "expires": 0,
+                        "httponly": bool(item.get("httponly")),
+                        "expires": item.get("expires", ""),
                     })
                 elif isinstance(item, dict):
                     rows.append(dict(item))
@@ -162,28 +164,44 @@ class DesktopApi:
         closed = threading.Event()
         win = webview.create_window(
             "Sign in to YouTube — ClipHell",
-            "https://accounts.google.com/ServiceLogin?service=youtube&continue=https://www.youtube.com/",
-            width=980,
+            "https://accounts.google.com/ServiceLogin?continue=https%3A%2F%2Fwww.youtube.com%2F",
+            width=520,
             height=720,
+            background_color="#09090b",
+            text_select=True,
         )
+        if not win:
+            return {"ok": False, "error": "Could not open sign-in window."}
         win.events.closed += lambda: closed.set()
 
-        def _poll() -> None:
-            while not closed.is_set():
+        deadline = time.monotonic() + 300
+        while not closed.wait(0.7) and time.monotonic() < deadline:
+            try:
+                cur = (win.get_current_url() or "").lower()
+            except Exception:
+                continue
+            if "youtube.com/" not in cur or "accounts.google.com" in cur:
+                continue
+            try:
+                rows = _extract_rows(win.get_cookies())
+                if not rows:
+                    continue
+                ok, _msg = source.save_webview_cookies(rows)
+            except Exception:
+                continue
+            if ok:
                 try:
-                    rows = _extract_rows(win.get_cookies())
-                    if rows:
-                        ok, _msg = source.save_webview_cookies(rows)
-                        if ok:
-                            win.destroy()
-                            return
+                    win.destroy()
                 except Exception:
                     pass
-                time.sleep(1.5)
+                return {"ok": True, **source.cookies_status()}
 
-        threading.Thread(target=_poll, daemon=True).start()
-        closed.wait(timeout=300)
-        return source.cookies_status()
+        if not closed.is_set():
+            try:
+                win.destroy()
+            except Exception:
+                pass
+        return {"ok": False, "error": "Sign-in closed before YouTube login finished.", **source.cookies_status()}
 
 
 _popen_patched = False
@@ -198,13 +216,14 @@ def hide_child_consoles(force: bool = False) -> bool:
         return False
     orig_popen = subprocess.Popen
     no_win = getattr(subprocess, "CREATE_NO_WINDOW", 0x08000000)
+    new_console = getattr(subprocess, "CREATE_NEW_CONSOLE", 0x00000010)
+    detached = getattr(subprocess, "DETACHED_PROCESS", 0x00000008)
 
     class _SilentPopen(orig_popen):  # type: ignore[misc,valid-type]
         def __init__(self, *args, **kwargs):
-            if os.name == "nt" and "creationflags" not in kwargs:
-                kwargs["creationflags"] = no_win
-            elif os.name == "nt":
-                kwargs["creationflags"] |= no_win
+            flags = kwargs.get("creationflags", 0)
+            if os.name == "nt" and not (flags & (new_console | detached)):
+                kwargs["creationflags"] = flags | no_win
             super().__init__(*args, **kwargs)
 
     subprocess.Popen = _SilentPopen  # type: ignore[assignment]
@@ -230,16 +249,20 @@ def configure_native_window(window) -> None:
 
 
 def main() -> None:
+    import multiprocessing
     import webview
     from .api import app
 
+    multiprocessing.freeze_support()
     hide_child_consoles()
     port = _pick_port(8765)
     base_url = f"http://127.0.0.1:{port}"
     server = uvicorn.Server(uvicorn.Config(app, host="127.0.0.1", port=port, log_level="warning"))
-    threading.Thread(target=server.run, daemon=True, name="cliphell-http").start()
+    thread = threading.Thread(target=server.run, daemon=True, name="cliphell-http")
+    thread.start()
     _wait_server("127.0.0.1", port)
 
+    webview.settings["DRAG_REGION_DIRECT_TARGET_ONLY"] = True
     bridge = DesktopApi(base_url)
     window = webview.create_window(
         "ClipHell",
@@ -250,6 +273,7 @@ def main() -> None:
         frameless=True,
         easy_drag=False,
         background_color="#0B0B0D",
+        text_select=True,
         js_api=bridge,
     )
     bridge.attach(window)
@@ -258,7 +282,12 @@ def main() -> None:
 
     storage = config.DATA_DIR / "webview"
     storage.mkdir(parents=True, exist_ok=True)
-    webview.start(private_mode=False, storage_path=str(storage))
+    try:
+        webview.start(private_mode=False, storage_path=str(storage))
+    finally:
+        cancel.cancel_all()
+        server.should_exit = True
+        thread.join(timeout=3.0)
 
 
 if __name__ == "__main__":

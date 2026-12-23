@@ -106,3 +106,30 @@ def test_resolve_win_amd64_wheel_falls_back_when_latest_is_linux_only():
         },
     }
     assert setup_check._resolve_win_amd64_wheel_url(meta) == "https://example.com/good.whl"
+
+
+def test_save_webview_cookies_handles_httponly_nsdate_and_rejects_spoof_domain(monkeypatch, tmp_path):
+    from cliphell import source
+
+    cookie_path = tmp_path / "youtube_cookies.txt"
+    monkeypatch.setattr(config, "COOKIES_PATH", cookie_path)
+    rows = [
+        {"name": "SID", "value": "abc123", "domain": ".youtube.com", "path": "/", "secure": True, "httponly": True, "expires": "2028-01-01 00:00:00 +0000"},
+        {"name": "BAD", "value": "evil", "domain": "evilyoutube.com", "path": "/", "secure": True, "httponly": False, "expires": 0},
+        {"name": "PREF", "value": "ok", "domain": ".youtube.com", "path": "/", "secure": False, "httponly": False, "expires": ""},
+    ]
+    ok, _msg = source.save_webview_cookies(rows)
+    assert ok is True
+    saved = cookie_path.read_text(encoding="utf-8")
+    assert "#HttpOnly_.youtube.com" in saved
+    assert "evilyoutube.com" not in saved
+    assert "\t0\tPREF\t" not in saved
+
+
+def test_upload_job_rejects_non_video_extension():
+    client = TestClient(app)
+    r = client.post(
+        "/api/jobs/upload",
+        files={"file": ("notes.txt", b"not a video", "text/plain")},
+    )
+    assert r.status_code == 400
