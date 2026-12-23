@@ -83,3 +83,26 @@ def test_cancel_and_delete_job_does_not_resurrect(monkeypatch, tmp_path):
     assert all(j["id"] != jid for j in client.get("/api/jobs").json())
     assert not (config.JOBS_DIR / jid / "job.json").exists()
     assert client.get(f"/api/jobs/{jid}").status_code == 404
+
+
+def test_resolve_win_amd64_wheel_falls_back_when_latest_is_linux_only():
+    meta = {
+        "urls": [
+            {"filename": "nvidia_cublas_cu12-12.9.3.13-py3-none-manylinux_2_27_x86_64.whl", "url": "https://example.com/linux.whl"},
+        ],
+        "releases": {
+            "12.9.0.13": [
+                {"filename": "nvidia_cublas_cu12-12.9.0.13-py3-none-win_amd64.whl", "url": "https://example.com/old.whl"},
+            ],
+            "12.9.2.10": [
+                {"filename": "nvidia_cublas_cu12-12.9.2.10-py3-none-win_amd64.whl", "url": "https://example.com/good.whl"},
+            ],
+            "12.9.10.1": [
+                {"filename": "nvidia_cublas_cu12-12.9.10.1-py3-none-win_amd64.whl", "url": "https://example.com/yanked.whl", "yanked": True},
+            ],
+            "12.9.3.13": [
+                {"filename": "nvidia_cublas_cu12-12.9.3.13-py3-none-manylinux_2_27_x86_64.whl", "url": "https://example.com/linux.whl"},
+            ],
+        },
+    }
+    assert setup_check._resolve_win_amd64_wheel_url(meta) == "https://example.com/good.whl"

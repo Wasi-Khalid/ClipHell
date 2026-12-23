@@ -9,10 +9,10 @@
 <body>
   <header class="topbar pywebview-drag-region">
     <div class="topbar-left">
-      <div id="macControls" class="mac-controls" aria-label="Window controls">
-        <button id="macClose" class="tl-btn tl-close" title="Close" aria-label="Close"><span>×</span></button>
-        <button id="macMin" class="tl-btn tl-min" title="Minimize" aria-label="Minimize"><span>−</span></button>
-        <button id="macMax" class="tl-btn tl-max" title="Maximize" aria-label="Maximize"><span>+</span></button>
+      <div id="macControls" class="mac-controls pywebview-no-drag" aria-label="Window controls">
+        <button id="macClose" class="tl-btn tl-close pywebview-no-drag" title="Close" aria-label="Close"><span>×</span></button>
+        <button id="macMin" class="tl-btn tl-min pywebview-no-drag" title="Minimize" aria-label="Minimize"><span>−</span></button>
+        <button id="macMax" class="tl-btn tl-max pywebview-no-drag" title="Maximize" aria-label="Maximize"><span>+</span></button>
       </div>
       <span class="brand-mark">CLIP<span>HELL</span></span>
       <span class="brand-by">by <img src="/static/vancroft-logo.png" alt="Vancroft" class="brand-by-logo" /></span>
@@ -27,14 +27,14 @@
         <span class="dot ok" id="engineDot"></span>
         <span id="engineText">Checking…</span>
       </button>
-      <div id="winControls" class="win-controls hidden">
-        <button id="winMin" class="win-btn" title="Minimize" aria-label="Minimize">
+      <div id="winControls" class="win-controls pywebview-no-drag hidden">
+        <button id="winMin" class="win-btn pywebview-no-drag" title="Minimize" aria-label="Minimize">
           <svg viewBox="0 0 12 12"><rect x="1.5" y="5.5" width="9" height="1.1" /></svg>
         </button>
-        <button id="winMax" class="win-btn" title="Maximize" aria-label="Maximize">
+        <button id="winMax" class="win-btn pywebview-no-drag" title="Maximize" aria-label="Maximize">
           <svg viewBox="0 0 12 12"><rect x="1.8" y="1.8" width="8.4" height="8.4" fill="none" stroke="currentColor" stroke-width="1.15" /></svg>
         </button>
-        <button id="winClose" class="win-btn win-close" title="Close" aria-label="Close">
+        <button id="winClose" class="win-btn win-close pywebview-no-drag" title="Close" aria-label="Close">
           <svg viewBox="0 0 12 12"><path d="M2.2 2.2l7.6 7.6M9.8 2.2l-7.6 7.6" stroke="currentColor" stroke-width="1.25" /></svg>
         </button>
       </div>

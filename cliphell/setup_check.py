@@ -208,6 +208,45 @@ def download_with_progress(
     return dest
 
 
+def _parse_version_key(version: str) -> tuple:
+    import re
+
+    parts = []
+    for tok in re.split(r"[.\-+_]", version):
+        if tok.isdigit():
+            parts.append((1, int(tok)))
+        else:
+            parts.append((0, tok))
+    return tuple(parts)
+
+
+def _resolve_win_amd64_wheel_url(meta: dict) -> Optional[str]:
+    """Find the newest non-yanked win_amd64 wheel URL from PyPI metadata.
+
+    Checks the latest release (`urls`) first, then falls back to `releases`
+    sorted by descending version so Linux-only patch releases (such as
+    nvidia-cublas-cu12 12.9.3.13) never break Windows installs.
+    """
+    for file_info in meta.get("urls", []):
+        if file_info.get("yanked"):
+            continue
+        fname = str(file_info.get("filename", ""))
+        if fname.endswith(".whl") and "win_amd64" in fname:
+            return str(file_info["url"])
+
+    releases = meta.get("releases", {})
+    if isinstance(releases, dict):
+        for ver in sorted(releases.keys(), key=_parse_version_key, reverse=True):
+            files = releases.get(ver) or []
+            for file_info in files:
+                if file_info.get("yanked"):
+                    continue
+                fname = str(file_info.get("filename", ""))
+                if fname.endswith(".whl") and "win_amd64" in fname:
+                    return str(file_info["url"])
+    return None
+
+
 def _download_cuda_runtime_windows() -> None:
     """Download official win_amd64 CUDA 12 wheels from PyPI with live progress and extract DLLs."""
     config.CUDA_BIN_DIR.mkdir(parents=True, exist_ok=True)
@@ -216,12 +255,7 @@ def _download_cuda_runtime_windows() -> None:
             p_start = 10 + idx * 22
             p_end = p_start + 20
             meta = requests.get(f"https://pypi.org/pypi/{pkg}/json", timeout=30).json()
-            wheel_url: Optional[str] = None
-            for file_info in meta.get("urls", []):
-                fname = str(file_info.get("filename", ""))
-                if fname.endswith(".whl") and "win_amd64" in fname:
-                    wheel_url = str(file_info["url"])
-                    break
+            wheel_url = _resolve_win_amd64_wheel_url(meta)
             if not wheel_url:
                 raise RuntimeError(f"Could not locate win_amd64 wheel for {pkg}")
             whl_path = Path(tmp) / f"{pkg}.whl"

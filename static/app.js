@@ -1104,17 +1104,24 @@
   });
 
   // Switch between macOS traffic lights and Windows SVG controls
-  window.addEventListener("pywebviewready", async () => {
-    const tag = await window.pywebview.api.platform_tag();
-    if (tag === "win" || tag === "linux") {
-      $("macControls").classList.add("hidden");
-      $("winControls").classList.remove("hidden");
-    } else {
-      $("macControls").classList.remove("hidden");
-      $("winControls").classList.add("hidden");
+  async function initPywebviewBridge() {
+    if (!window.pywebview?.api?.platform_tag) return;
+    try {
+      const tag = await window.pywebview.api.platform_tag();
+      if (tag === "win" || tag === "linux") {
+        $("macControls").classList.add("hidden");
+        $("winControls").classList.remove("hidden");
+      } else {
+        $("macControls").classList.remove("hidden");
+        $("winControls").classList.add("hidden");
+      }
+      $("btnYtSignin").classList.remove("hidden");
+    } catch {
+      // Ignore bridge init errors before window attaches
     }
-    $("btnYtSignin").classList.remove("hidden");
-  });
+  }
+  window.addEventListener("pywebviewready", initPywebviewBridge);
+  initPywebviewBridge();
 
   // Show OAuth callback status toast if redirected back from Google
   const qs = new URLSearchParams(window.location.search);
