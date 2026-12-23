@@ -1,4 +1,4 @@
-"""Native desktop shell for Vancroft (macOS & Windows) using pywebview."""
+"""Native desktop shell for ClipHell (macOS & Windows) using pywebview."""
 from __future__ import annotations
 
 import os
@@ -85,7 +85,7 @@ class DesktopApi:
         if tail and "." in tail:
             return tail
         if url_path.rstrip("/").endswith("/zip"):
-            return f"{clean or 'vancroft-clips'}.zip"
+            return f"{clean or 'cliphell-clips'}.zip"
         return f"{clean or 'clip'}.mp4"
 
     def save_url(self, url: str, filename: str = "") -> bool:
@@ -161,7 +161,7 @@ class DesktopApi:
 
         closed = threading.Event()
         win = webview.create_window(
-            "Sign in to YouTube — Vancroft",
+            "Sign in to YouTube — ClipHell",
             "https://accounts.google.com/ServiceLogin?service=youtube&continue=https://www.youtube.com/",
             width=980,
             height=720,
@@ -193,12 +193,12 @@ def main() -> None:
     port = _pick_port(8765)
     base_url = f"http://127.0.0.1:{port}"
     server = uvicorn.Server(uvicorn.Config(app, host="127.0.0.1", port=port, log_level="warning"))
-    threading.Thread(target=server.run, daemon=True, name="vancroft-http").start()
+    threading.Thread(target=server.run, daemon=True, name="cliphell-http").start()
     _wait_server("127.0.0.1", port)
 
     bridge = DesktopApi(base_url)
     window = webview.create_window(
-        "Vancroft",
+        "ClipHell",
         base_url,
         width=1360,
         height=860,

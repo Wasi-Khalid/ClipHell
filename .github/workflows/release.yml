@@ -40,13 +40,13 @@ jobs:
       - name: Build .dmg
         env:
           PATH: /opt/homebrew/opt/ffmpeg-full/bin:/opt/homebrew/bin:${{ env.PATH }}
-          VANCROFT_VERSION: ${{ steps.ver.outputs.version }}
+          CLIPHELL_VERSION: ${{ steps.ver.outputs.version }}
         run: python scripts/build_mac_dmg.py
 
       - uses: actions/upload-artifact@v4
         with:
           name: macos-dmg
-          path: dist/Vancroft-v${{ steps.ver.outputs.version }}-macOS-arm64.dmg
+          path: dist/ClipHell-v${{ steps.ver.outputs.version }}-macOS-arm64.dmg
 
   build-windows:
     runs-on: windows-latest
@@ -80,13 +80,13 @@ jobs:
       - name: Build .exe
         shell: pwsh
         env:
-          VANCROFT_VERSION: ${{ steps.ver.outputs.version }}
+          CLIPHELL_VERSION: ${{ steps.ver.outputs.version }}
         run: .\scripts\build_win.ps1
 
       - uses: actions/upload-artifact@v4
         with:
           name: windows-exe
-          path: dist/Vancroft-v${{ steps.ver.outputs.version }}-Windows-x64-Setup.exe
+          path: dist/ClipHell-v${{ steps.ver.outputs.version }}-Windows-x64-Setup.exe
 
   publish-release:
     needs: [build-macos, build-windows]

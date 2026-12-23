@@ -20,12 +20,12 @@ def _resolve_app_home() -> Path:
     if not IS_FROZEN:
         return REPO_ROOT
     if sys.platform == "darwin":
-        return Path.home() / "Library" / "Application Support" / "Vancroft"
+        return Path.home() / "Library" / "Application Support" / "ClipHell"
     if os.name == "nt":
         base = os.environ.get("LOCALAPPDATA") or str(Path.home() / "AppData" / "Local")
-        return Path(base) / "Vancroft"
+        return Path(base) / "ClipHell"
     xdg = os.environ.get("XDG_DATA_HOME") or str(Path.home() / ".local" / "share")
-    return Path(xdg) / "Vancroft"
+    return Path(xdg) / "ClipHell"
 
 
 def _extend_system_path() -> None:
@@ -66,7 +66,7 @@ if IS_FROZEN and (BUNDLE_ROOT / ".env").is_file() and not ENV_PATH.is_file():
 load_dotenv(ENV_PATH, override=True)
 _extend_system_path()
 
-DATA_DIR: Path = Path(os.environ.get("VANCROFT_DATA_DIR") or (APP_HOME / "data"))
+DATA_DIR: Path = Path(os.environ.get("CLIPHELL_DATA_DIR") or (APP_HOME / "data"))
 JOBS_DIR: Path = DATA_DIR / "jobs"
 MODELS_DIR: Path = DATA_DIR / "models"
 CUDA_BIN_DIR: Path = DATA_DIR / "cuda_bin"
@@ -173,7 +173,7 @@ def missing_required_tools() -> list[str]:
 
 
 def read_version() -> str:
-    env_ver = (os.environ.get("VANCROFT_VERSION") or "").strip().lstrip("v")
+    env_ver = (os.environ.get("CLIPHELL_VERSION") or "").strip().lstrip("v")
     if env_ver:
         return env_ver
     pyproject = BUNDLE_ROOT / "pyproject.toml"

@@ -321,5 +321,5 @@ def start_prepare(
         except Exception as exc:
             _update_task(running=False, step="error", progress=0, message="Setup failed", error=str(exc))
 
-    threading.Thread(target=_worker, daemon=True, name="vancroft-setup").start()
+    threading.Thread(target=_worker, daemon=True, name="cliphell-setup").start()
     return get_task_state()

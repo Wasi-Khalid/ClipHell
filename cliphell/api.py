@@ -1,4 +1,4 @@
-"""FastAPI HTTP server and background job orchestrator for Vancroft."""
+"""FastAPI HTTP server and background job orchestrator for ClipHell."""
 from __future__ import annotations
 
 import io
@@ -22,8 +22,8 @@ from pydantic import BaseModel, Field
 from . import cancel, config, reframing, selector, setup_check, source, thumbnails, youtube
 from .trim import TimedWord
 
-app = FastAPI(title="Vancroft", version=config.APP_VERSION)
-_executor = ThreadPoolExecutor(max_workers=2, thread_name_prefix="vancroft-job")
+app = FastAPI(title="ClipHell", version=config.APP_VERSION)
+_executor = ThreadPoolExecutor(max_workers=2, thread_name_prefix="cliphell-job")
 _jobs_lock = threading.Lock()
 _jobs_cache: dict[str, dict] = {}
 _JOB_ID_RE = re.compile(r"^[a-f0-9]{10}$")
@@ -568,7 +568,7 @@ def download_job_zip(job_id: str):
     return StreamingResponse(
         buf,
         media_type="application/zip",
-        headers={"Content-Disposition": f'attachment; filename="vancroft-{job_id}.zip"'},
+        headers={"Content-Disposition": f'attachment; filename="cliphell-{job_id}.zip"'},
     )
 
 
@@ -682,7 +682,7 @@ if config.STATIC_DIR.is_dir():
 def index():
     index_path = config.STATIC_DIR / "index.html"
     if not index_path.is_file():
-        return Response("Vancroft UI missing", status_code=404)
+        return Response("ClipHell UI missing", status_code=404)
     return FileResponse(
         index_path,
         headers={"Cache-Control": "no-store, no-cache, must-revalidate, max-age=0"},

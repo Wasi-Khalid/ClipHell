@@ -1,8 +1,8 @@
 from fastapi.testclient import TestClient
 
-from vancroft import config, setup_check
-from vancroft.api import app
-from vancroft.desktop import DesktopApi
+from cliphell import config, setup_check
+from cliphell.api import app
+from cliphell.desktop import DesktopApi
 
 
 def test_same_origin_middleware_blocks_cross_origin():
@@ -52,7 +52,7 @@ def test_config_whisper_lineup_and_provider_precedence(monkeypatch, tmp_path):
 def test_desktop_suggested_filename_preserves_extensions():
     assert DesktopApi._suggested_filename("/media/abc/clip_01.mp4", "download") == "clip_01.mp4"
     assert DesktopApi._suggested_filename("/media/abc/clip_01_thumb.jpg", "") == "clip_01_thumb.jpg"
-    assert DesktopApi._suggested_filename("/api/jobs/abc/zip", "download") == "vancroft-clips.zip"
+    assert DesktopApi._suggested_filename("/api/jobs/abc/zip", "download") == "cliphell-clips.zip"
     assert DesktopApi._suggested_filename("/media/abc/out", "my_clip") == "my_clip.mp4"
 
 

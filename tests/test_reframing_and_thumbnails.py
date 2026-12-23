@@ -4,9 +4,9 @@ from pathlib import Path
 
 import pytest
 
-from vancroft import reframing, thumbnails
-from vancroft.reframing import PixelRect
-from vancroft.trim import TimedWord
+from cliphell import reframing, thumbnails
+from cliphell.reframing import PixelRect
+from cliphell.trim import TimedWord
 
 
 def test_gameplay_crop_excludes_corner_webcam():

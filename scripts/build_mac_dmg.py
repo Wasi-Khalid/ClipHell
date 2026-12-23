@@ -1,4 +1,4 @@
-"""Build Vancroft.app and a versioned macOS .dmg installer."""
+"""Build ClipHell.app and a versioned macOS .dmg installer."""
 from __future__ import annotations
 
 import os
@@ -22,12 +22,12 @@ BREW_SEARCH_DIRS = (
 
 
 def _read_version() -> str:
-    env = (os.environ.get("VANCROFT_VERSION") or "").strip().lstrip("v")
+    env = (os.environ.get("CLIPHELL_VERSION") or "").strip().lstrip("v")
     if env:
         return env
     text = (ROOT / "pyproject.toml").read_text(encoding="utf-8")
     m = re.search(r'^version\s*=\s*"([^"]+)"', text, re.M)
-    return m.group(1) if m else "2.0.2"
+    return m.group(1) if m else "2.1.0"
 
 
 def _find_tool(name: str) -> Path | None:
@@ -145,11 +145,11 @@ def main() -> None:
     subprocess.run([sys.executable, str(ROOT / "scripts" / "make_icons.py")], check=True)
     _stage_mac_tools()
 
-    icns = BUILD / "icons" / "vancroft.icns"
+    icns = BUILD / "icons" / "cliphell.icns"
     cmd = [
         sys.executable, "-m", "PyInstaller",
         "--noconfirm", "--clean", "--windowed",
-        "--name", "Vancroft",
+        "--name", "ClipHell",
         "--add-data", f"{ROOT / 'static'}:static",
         "--add-data", f"{ROOT / 'fonts'}:fonts",
         "--add-data", f"{ROOT / 'pyproject.toml'}:.",
@@ -158,21 +158,21 @@ def main() -> None:
         "--collect-all", "ctranslate2",
         "--collect-all", "yt_dlp_ejs",
         "--collect-all", "webview",
-        "--hidden-import", "vancroft.api",
-        "--hidden-import", "vancroft.desktop",
+        "--hidden-import", "cliphell.api",
+        "--hidden-import", "cliphell.desktop",
         "--hidden-import", "uvicorn.logging",
         "--hidden-import", "uvicorn.loops.auto",
         "--hidden-import", "uvicorn.protocols.http.auto",
         "--hidden-import", "uvicorn.protocols.websockets.auto",
         "--hidden-import", "uvicorn.lifespan.on",
-        str(ROOT / "vancroft_app.py"),
+        str(ROOT / "cliphell_app.py"),
     ]
     if icns.is_file():
         cmd.extend(["--icon", str(icns)])
     subprocess.run(cmd, cwd=ROOT, check=True)
 
     # Copy staged CLI tools after PyInstaller so it never rewrites their @loader_path dylibs.
-    app_bundle = DIST / "Vancroft.app"
+    app_bundle = DIST / "ClipHell.app"
     res_bin = app_bundle / "Contents" / "Resources" / "bin"
     if res_bin.exists():
         shutil.rmtree(res_bin)
@@ -180,12 +180,12 @@ def main() -> None:
 
     subprocess.run(["codesign", "--force", "--deep", "--sign", "-", str(app_bundle)], check=True)
 
-    dmg_path = DIST / f"Vancroft-v{version}-macOS-arm64.dmg"
+    dmg_path = DIST / f"ClipHell-v{version}-macOS-arm64.dmg"
     dmg_stage = BUILD / "dmg_stage"
     if dmg_stage.exists():
         shutil.rmtree(dmg_stage)
     dmg_stage.mkdir(parents=True)
-    shutil.copytree(app_bundle, dmg_stage / "Vancroft.app", symlinks=True)
+    shutil.copytree(app_bundle, dmg_stage / "ClipHell.app", symlinks=True)
     os.symlink("/Applications", dmg_stage / "Applications")
 
     if dmg_path.exists():
@@ -193,7 +193,7 @@ def main() -> None:
     subprocess.run(
         [
             "hdiutil", "create",
-            "-volname", "Vancroft",
+            "-volname", "ClipHell",
             "-srcfolder", str(dmg_stage),
             "-ov", "-format", "UDZO",
             str(dmg_path),

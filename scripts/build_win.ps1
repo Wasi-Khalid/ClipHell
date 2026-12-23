@@ -3,13 +3,13 @@ $ErrorActionPreference = "Stop"
 $Root = Split-Path -Parent $PSScriptRoot
 Set-Location $Root
 
-$Version = $env:VANCROFT_VERSION
+$Version = $env:CLIPHELL_VERSION
 if (-not $Version) {
     $Toml = Get-Content (Join-Path $Root "pyproject.toml") -Raw
     if ($Toml -match 'version\s*=\s*"([^"]+)"') {
         $Version = $Matches[1]
     } else {
-        $Version = "2.0.2"
+        $Version = "2.1.0"
     }
 }
 $Version = $Version.TrimStart("v")
@@ -37,14 +37,14 @@ if (-not (Test-Path (Join-Path $BinStage "ffmpeg.exe"))) {
 python scripts/make_icons.py
 
 $IconArgs = @()
-$IcoPath = Join-Path $Root "build\icons\vancroft.ico"
+$IcoPath = Join-Path $Root "build\icons\cliphell.ico"
 if (Test-Path $IcoPath) {
     $IconArgs = @("--icon", $IcoPath)
 }
 
 python -m PyInstaller `
     --noconfirm --clean --windowed `
-    --name Vancroft `
+    --name ClipHell `
     --add-data "static;static" `
     --add-data "fonts;fonts" `
     --add-data "pyproject.toml;." `
@@ -53,17 +53,17 @@ python -m PyInstaller `
     --collect-all ctranslate2 `
     --collect-all yt_dlp_ejs `
     --collect-all webview `
-    --hidden-import vancroft.api `
-    --hidden-import vancroft.desktop `
+    --hidden-import cliphell.api `
+    --hidden-import cliphell.desktop `
     --hidden-import uvicorn.logging `
     --hidden-import uvicorn.loops.auto `
     --hidden-import uvicorn.protocols.http.auto `
     --hidden-import uvicorn.protocols.websockets.auto `
     --hidden-import uvicorn.lifespan.on `
     @IconArgs `
-    vancroft_app.py
+    cliphell_app.py
 
-$OutBin = Join-Path $Root "dist\Vancroft\_internal\bin"
+$OutBin = Join-Path $Root "dist\ClipHell\_internal\bin"
 New-Item -ItemType Directory -Force -Path $OutBin | Out-Null
 Copy-Item (Join-Path $BinStage "ffmpeg.exe") $OutBin -Force
 Copy-Item (Join-Path $BinStage "ffprobe.exe") $OutBin -Force
@@ -79,5 +79,5 @@ if (-not $Iscc) {
     throw "Inno Setup (ISCC.exe) not found."
 }
 
-& $Iscc "/DMyAppVersion=$Version" "scripts\vancroft.iss"
-Write-Host "Built dist\Vancroft-v$Version-Windows-x64-Setup.exe"
+& $Iscc "/DMyAppVersion=$Version" "scripts\cliphell.iss"
+Write-Host "Built dist\ClipHell-v$Version-Windows-x64-Setup.exe"

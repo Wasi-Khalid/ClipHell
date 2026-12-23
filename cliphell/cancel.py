@@ -8,7 +8,7 @@ import threading
 from typing import Any, Optional, Sequence
 
 _current_job: contextvars.ContextVar[Optional[str]] = contextvars.ContextVar(
-    "vancroft_current_job", default=None
+    "cliphell_current_job", default=None
 )
 
 _NO_WINDOW: int = getattr(subprocess, "CREATE_NO_WINDOW", 0) if os.name == "nt" else 0

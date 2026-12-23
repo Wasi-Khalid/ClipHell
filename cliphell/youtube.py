@@ -78,7 +78,7 @@ def build_metadata(
         desc_parts.append(" ".join(f"#{t}" for t in tags))
     body: dict = {
         "snippet": {
-            "title": (title.strip() or "Vancroft Short")[:100],
+            "title": (title.strip() or "ClipHell Short")[:100],
             "description": "\n\n".join(desc_parts)[:5000],
             "tags": tags,
             "categoryId": "20",

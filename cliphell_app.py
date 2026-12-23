@@ -1,7 +1,7 @@
-"""Packaged entry point for Vancroft desktop builds."""
+"""Packaged entry point for ClipHell desktop builds."""
 import multiprocessing
 
-from vancroft.desktop import main
+from cliphell.desktop import main
 
 if __name__ == "__main__":
     multiprocessing.freeze_support()

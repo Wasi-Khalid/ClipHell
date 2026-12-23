@@ -1,5 +1,5 @@
-from vancroft import captions, selector, trim
-from vancroft.trim import TimedWord
+from cliphell import captions, selector, trim
+from cliphell.trim import TimedWord
 
 
 def test_parse_silencedetect_and_keep_ranges():

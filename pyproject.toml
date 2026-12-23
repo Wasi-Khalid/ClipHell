@@ -3,9 +3,9 @@ requires = ["setuptools>=68"]
 build-backend = "setuptools.build_meta"
 
 [project]
-name = "vancroft"
-version = "2.0.2"
-description = "Vancroft — Local-first AI video clipper for macOS and Windows"
+name = "cliphell"
+version = "2.1.0"
+description = "ClipHell — Local-first AI video clipper for macOS and Windows"
 requires-python = ">=3.10"
 dependencies = [
     "fastapi>=0.115",
@@ -32,4 +32,4 @@ dev = [
 ]
 
 [tool.setuptools.packages.find]
-include = ["vancroft*"]
+include = ["cliphell*"]

@@ -5,7 +5,7 @@ import time
 
 import pytest
 
-from vancroft import cancel, source
+from cliphell import cancel, source
 
 
 VALID_COOKIES = "\n".join([

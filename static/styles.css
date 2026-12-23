@@ -39,6 +39,14 @@ html, body {
   -webkit-app-region: drag;
 }
 .brand-logo { height: 22px; width: auto; display: block; }
+.brand-mark {
+  font-size: 16px;
+  font-weight: 900;
+  letter-spacing: 0.1em;
+  color: var(--text);
+  user-select: none;
+}
+.brand-mark span { color: var(--err); }
 .topbar-actions { display: flex; align-items: center; gap: 8px; -webkit-app-region: no-drag; }
 
 .pill-btn, .ghost-btn {

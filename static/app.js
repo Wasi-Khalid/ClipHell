@@ -192,7 +192,7 @@
       b.addEventListener("click", () => downloadFile(b.dataset.dl, b.dataset.name))
     );
     list.querySelectorAll("[data-zip]").forEach((b) =>
-      b.addEventListener("click", () => downloadFile(`/api/jobs/${b.dataset.zip}/zip`, `vancroft-${b.dataset.zip}.zip`))
+      b.addEventListener("click", () => downloadFile(`/api/jobs/${b.dataset.zip}/zip`, `cliphell-${b.dataset.zip}.zip`))
     );
     list.querySelectorAll("[data-thumb]").forEach((b) =>
       b.addEventListener("click", () => {
