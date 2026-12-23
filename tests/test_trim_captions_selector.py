@@ -62,3 +62,29 @@ def test_heuristic_selector_respects_bounds_and_timeframe(monkeypatch):
         assert p.start >= 5.0
         assert p.end <= 55.0
         assert 15.0 <= (p.end - p.start) <= 25.5
+
+
+def test_ai_partial_picks_backfill_to_requested_count(monkeypatch):
+    from cliphell import config
+
+    words = []
+    t = 0.0
+    for i in range(45):
+        words.append(TimedWord(f"Word{i}.", t, t + 2.5))
+        t += 3.0
+
+    monkeypatch.setattr(config, "resolve_ai_provider", lambda: "ollama")
+    monkeypatch.setattr(
+        selector,
+        "_call_ollama_chunked",
+        lambda sentences, *a, **kw: [
+            selector.ClipCandidate(start=0.0, end=20.0, title="Pick 1", hook="Watch", score=92, reason="r", description="d", hashtags=["shorts"]),
+            selector.ClipCandidate(start=35.0, end=55.0, title="Pick 2", hook="Boom", score=88, reason="r", description="d", hashtags=["shorts"]),
+        ],
+    )
+    picks, method, _warn = selector.select_clips_with_meta(words, clip_count=3, min_len=15.0, max_len=25.0)
+    assert method == "ollama"
+    assert len(picks) == 3
+    ordered = sorted(picks, key=lambda c: c.start)
+    for a, b in zip(ordered, ordered[1:]):
+        assert a.end <= b.start

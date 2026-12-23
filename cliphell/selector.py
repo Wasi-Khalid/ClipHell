@@ -511,6 +511,33 @@ def _call_claude(prompt: str, settings: config.RuntimeSettings) -> dict:
     return _extract_json_obj(text)
 
 
+def _backfill_missing_clips(
+    picks: list[ClipCandidate],
+    sentences: Sequence[SentenceSpan],
+    clip_count: int,
+    min_len: float,
+    max_len: float,
+    audio_peaks: Optional[Sequence[tuple[float, float]]] = None,
+) -> list[ClipCandidate]:
+    """Fill remaining slots with non-overlapping heuristic picks when AI returns fewer than requested."""
+    if len(picks) >= clip_count or not sentences:
+        return picks[:clip_count]
+    extras = select_heuristic(
+        sentences,
+        clip_count=clip_count * 3,
+        min_len=min_len,
+        max_len=max_len,
+        audio_peaks=audio_peaks,
+    )
+    merged = list(picks)
+    for cand in extras:
+        if len(merged) >= clip_count:
+            break
+        if all(cand.end <= ex.start or cand.start >= ex.end for ex in merged):
+            merged.append(cand)
+    return sorted(merged, key=lambda c: c.score, reverse=True)[:clip_count]
+
+
 def select_clips_with_meta(
     words: Sequence[TimedWord],
     *,
@@ -553,7 +580,13 @@ def select_clips_with_meta(
                 raw_picks = _picks_to_candidates(data, sentences, ask_n, min_len=min_len, max_len=max_len)
                 picks = _dedupe_candidates(raw_picks, clip_count)
             if picks:
-                return picks, provider, None
+                if len(picks) < clip_count:
+                    picks = _backfill_missing_clips(
+                        picks, sentences, clip_count, min_len, max_len, audio_peaks
+                    )
+                    if len(picks) < clip_count:
+                        warning = f"Found {len(picks)} of {clip_count} non-overlapping clips in this video length."
+                return picks, provider, warning
             warning = f"{provider} returned no valid clips; used basic scoring instead."
         except Exception as exc:
             logger.warning("AI selection via %s failed: %s", provider, exc)
