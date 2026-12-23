@@ -230,6 +230,34 @@
     return data;
   }
 
+  function uploadWithProgress(url, formData, onProgress) {
+    return new Promise((resolve, reject) => {
+      const xhr = new XMLHttpRequest();
+      xhr.open("POST", url, true);
+      xhr.responseType = "json";
+      xhr.upload.addEventListener("progress", (ev) => {
+        if (ev.lengthComputable && typeof onProgress === "function") {
+          onProgress(ev.loaded, ev.total);
+        }
+      });
+      xhr.addEventListener("load", () => {
+        let data = xhr.response;
+        if (typeof data === "string") {
+          try { data = JSON.parse(data); } catch { data = {}; }
+        }
+        data = data || {};
+        if (xhr.status >= 200 && xhr.status < 300) {
+          resolve(data);
+        } else {
+          reject(new Error(data.detail || `Upload failed (${xhr.status})`));
+        }
+      });
+      xhr.addEventListener("error", () => reject(new Error("Upload failed — connection to ClipHell server lost.")));
+      xhr.addEventListener("abort", () => reject(new Error("Upload cancelled.")));
+      xhr.send(formData);
+    });
+  }
+
   function downloadFile(url, filename) {
     if (window.pywebview?.api?.save_url) { window.pywebview.api.save_url(url, filename); return; }
     const a = document.createElement("a");
@@ -966,11 +994,16 @@
         const file = $("inputFile").files?.[0];
         if (!file) { toast("Select a local video file first.", "warn"); return; }
         genBtn.disabled = true;
-        genBtn.textContent = "Uploading…";
+        genBtn.textContent = "Uploading 0%…";
         const fd = new FormData();
         fd.append("file", file);
         Object.entries(common).forEach(([k, v]) => { if (v !== null) fd.append(k, String(v)); });
-        await apiJson("/api/jobs/upload", { method: "POST", body: fd });
+        await uploadWithProgress("/api/jobs/upload", fd, (loaded, total) => {
+          const pct = Math.min(99, Math.round((loaded / Math.max(1, total)) * 100));
+          const mbDone = (loaded / 1e6).toFixed(0);
+          const mbTot = (total / 1e6).toFixed(0);
+          genBtn.textContent = `Uploading ${pct}% (${mbDone}/${mbTot} MB)…`;
+        });
         $("inputFile").value = "";
         toast("Upload complete — processing started", "ok");
       }
