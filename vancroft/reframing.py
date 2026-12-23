@@ -135,18 +135,27 @@ def estimate_corner_webcam(
     if len(corner_faces) < max(2, int(len(samples) * 0.2)):
         return None
 
+    # Group all detected corner faces in the dominant quadrant so multi-person webcams aren't cropped
     med_x = statistics.median(b[0] for b in corner_faces)
     med_y = statistics.median(b[1] for b in corner_faces)
-    med_w = statistics.median(b[2] for b in corner_faces)
+    on_right = med_x >= 0.5
+    on_bottom = med_y >= 0.5
+    quad_faces = [
+        b for b in corner_faces
+        if (b[0] >= 0.5) == on_right and (b[1] >= 0.5) == on_bottom
+    ]
+    med_w = statistics.median(b[2] for b in quad_faces)
+    min_cx = min(b[0] - b[2] for b in quad_faces)
+    max_cx = max(b[0] + b[2] for b in quad_faces)
+    span_w = max(0.24, min(0.42, max((max_cx - min_cx) + med_w * 1.4, med_w * 3.1)))
 
-    # Expand around face to approximate typical 16:9 webcam overlay rectangle
-    cam_w = int(round(max(0.20, min(0.38, med_w * 3.1)) * src_w))
+    cam_w = int(round(span_w * src_w))
     cam_h = int(round(cam_w * 9 / 16))
-    cam_x = 0 if med_x < 0.5 else src_w - cam_w
-    if med_y < 0.5:
-        cam_y = max(0, int(round(med_y * src_h - cam_h * 0.42)))
+    cam_x = src_w - cam_w if on_right else 0
+    if on_bottom:
+        cam_y = min(src_h - cam_h, max(0, src_h - cam_h))
     else:
-        cam_y = min(src_h - cam_h, int(round(med_y * src_h - cam_h * 0.52)))
+        cam_y = max(0, int(round(med_y * src_h - cam_h * 0.42)))
     return PixelRect(cam_x, cam_y, cam_w, cam_h).clamped(src_w, src_h)
 
 
@@ -251,6 +260,26 @@ def resolve_layout(
     return key, cam
 
 
+def _has_audio_stream(video_path: Path) -> bool:
+    proc = cancel.run_managed([
+        "ffprobe", "-v", "error",
+        "-select_streams", "a:0",
+        "-show_entries", "stream=codec_type",
+        "-of", "csv=p=0",
+        str(video_path),
+    ])
+    return bool((proc.stdout or "").strip())
+
+
+def _escape_filter_path(path: Path) -> str:
+    return (
+        str(path.resolve())
+        .replace("\\", "/")
+        .replace(":", "\\:")
+        .replace("'", "\\'")
+    )
+
+
 def build_filter_graph(
     layout: str,
     src_w: int,
@@ -262,9 +291,10 @@ def build_filter_graph(
     speaker_x: float,
     ass_path: Optional[Path] = None,
     keep_ranges: Optional[Sequence[tuple[float, float]]] = None,
+    has_audio: bool = True,
 ) -> tuple[str, bool]:
     """Build ffmpeg filter_complex string. Returns (filter_graph, uses_audio_trim)."""
-    uses_trim = bool(keep_ranges)
+    uses_trim = bool(keep_ranges) and has_audio
     in_v = "[vtrim]"
     in_a = "[atrim]"
     stages: list[str] = []
@@ -272,7 +302,8 @@ def build_filter_graph(
     if keep_ranges:
         expr = trim.ffmpeg_select_expression(keep_ranges)
         stages.append(f"[0:v]select='{expr}',setpts=N/FRAME_RATE/TB{in_v}")
-        stages.append(f"[0:a]aselect='{expr}',asetpts=N/SR/TB{in_a}")
+        if has_audio:
+            stages.append(f"[0:a]aselect='{expr}',asetpts=N/SR/TB{in_a}")
     else:
         in_v = "[0:v]"
 
@@ -331,7 +362,7 @@ def build_filter_graph(
         )
 
     if ass_path is not None:
-        esc_ass = str(ass_path.resolve()).replace("\\", "/").replace(":", "\\:")
+        esc_ass = _escape_filter_path(ass_path)
         esc_fonts = captions.fonts_dir_escaped()
         stages.append(f"[vcomp]ass='{esc_ass}':fontsdir='{esc_fonts}'[vout]")
     else:
@@ -360,12 +391,13 @@ def render_clip(
     out_path.parent.mkdir(parents=True, exist_ok=True)
     out_w, out_h = ASPECT_SIZES.get(aspect, ASPECT_SIZES["9:16"])
     _dur, src_w, src_h = probe_media(video_path)
+    has_audio = _has_audio_stream(video_path)
 
     samples = detect_faces_in_clip(video_path, start, end)
     resolved_layout, cam_rect = resolve_layout(layout, samples, src_w, src_h, out_w, out_h)
     speaker_x = track_speaker_center_x(samples, sticky=(resolved_layout == "podcast"))
 
-    keep_ranges = trim.plan_trim(video_path, words, start, end) if trim_pauses else None
+    keep_ranges = trim.plan_trim(video_path, words, start, end) if (trim_pauses and has_audio) else None
     clip_words = [w for w in words if w.end > start and w.start < end]
     if keep_ranges:
         caption_words = trim.remap_transcript(clip_words, start, keep_ranges)
@@ -406,6 +438,7 @@ def render_clip(
         speaker_x=speaker_x,
         ass_path=ass_path,
         keep_ranges=keep_ranges,
+        has_audio=has_audio,
     )
 
     cmd = [

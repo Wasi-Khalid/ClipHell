@@ -130,7 +130,34 @@ class DesktopApi:
 
     def youtube_signin(self) -> dict:
         import webview
+        from http.cookies import Morsel, SimpleCookie
         from . import source
+
+        def _extract_rows(raw_cookies) -> list[dict]:
+            rows: list[dict] = []
+            for item in raw_cookies or []:
+                if isinstance(item, SimpleCookie):
+                    for morsel in item.values():
+                        rows.append({
+                            "name": morsel.key,
+                            "value": morsel.value,
+                            "domain": morsel.get("domain", ""),
+                            "path": morsel.get("path", "/") or "/",
+                            "secure": bool(morsel.get("secure")),
+                            "expires": 0,
+                        })
+                elif isinstance(item, Morsel):
+                    rows.append({
+                        "name": item.key,
+                        "value": item.value,
+                        "domain": item.get("domain", ""),
+                        "path": item.get("path", "/") or "/",
+                        "secure": bool(item.get("secure")),
+                        "expires": 0,
+                    })
+                elif isinstance(item, dict):
+                    rows.append(dict(item))
+            return rows
 
         closed = threading.Event()
         win = webview.create_window(
@@ -140,16 +167,13 @@ class DesktopApi:
             height=720,
         )
         win.events.closed += lambda: closed.set()
-        cookies_captured: list[dict] = []
 
         def _poll() -> None:
             while not closed.is_set():
                 try:
-                    raw = win.get_cookies() or []
-                    for c in raw:
-                        cookies_captured.append(dict(c))
-                    if cookies_captured:
-                        ok, _msg = source.save_webview_cookies(cookies_captured)
+                    rows = _extract_rows(win.get_cookies())
+                    if rows:
+                        ok, _msg = source.save_webview_cookies(rows)
                         if ok:
                             win.destroy()
                             return

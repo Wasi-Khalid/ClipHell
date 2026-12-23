@@ -206,6 +206,56 @@ def _download_cuda_runtime_windows() -> None:
     config.register_cuda_dll_dir()
 
 
+def _ensure_ollama_running(ollama_url: str, timeout: float = 15.0) -> bool:
+    import time
+
+    running, _ = list_ollama_tags(ollama_url)
+    if running:
+        return True
+    exe = config.find_ollama_binary()
+    if not exe or not os.path.exists(exe):
+        return False
+    try:
+        subprocess.Popen(
+            [exe, "serve"],
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            creationflags=cancel.popen_flags(),
+        )
+    except OSError:
+        return False
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        running, _ = list_ollama_tags(ollama_url)
+        if running:
+            return True
+        time.sleep(0.5)
+    return False
+
+
+def _install_ollama_binary() -> None:
+    if config.find_ollama_binary():
+        return
+    if os.name == "nt":
+        winget = shutil.which("winget")
+        if winget:
+            res = subprocess.run(
+                [winget, "install", "-e", "--id", "Ollama.Ollama",
+                 "--accept-package-agreements", "--accept-source-agreements"],
+                capture_output=True, text=True, timeout=600,
+                creationflags=cancel.popen_flags(),
+            )
+            if res.returncode == 0 and config.find_ollama_binary():
+                return
+        raise RuntimeError("Install Ollama from https://ollama.com/download/windows and retry.")
+    brew = shutil.which("brew")
+    if brew:
+        res = subprocess.run([brew, "install", "--cask", "ollama"], capture_output=True, text=True, timeout=600)
+        if res.returncode == 0 and config.find_ollama_binary():
+            return
+    raise RuntimeError("Install Ollama from https://ollama.com/download and retry.")
+
+
 def start_prepare(
     *,
     install_ollama: bool = False,
@@ -227,6 +277,10 @@ def start_prepare(
     def _worker() -> None:
         settings = config.load_runtime_settings()
         try:
+            if install_ollama and not config.find_ollama_binary():
+                _update_task(step="ollama", progress=12, message="Installing Ollama…")
+                _install_ollama_binary()
+
             if install_cuda and os.name == "nt":
                 _download_cuda_runtime_windows()
 
@@ -245,7 +299,14 @@ def start_prepare(
             if pull_llm and config.resolve_ai_provider() == "ollama":
                 _update_task(
                     step="llm",
-                    progress=80,
+                    progress=75,
+                    message="Starting Ollama service…",
+                )
+                if not _ensure_ollama_running(settings.ollama_url):
+                    raise RuntimeError("Ollama server could not be started.")
+                _update_task(
+                    step="llm",
+                    progress=82,
                     message=f"Pulling Ollama model ({settings.ollama_model})…",
                 )
                 resp = requests.post(

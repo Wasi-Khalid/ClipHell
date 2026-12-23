@@ -69,31 +69,29 @@ def pick_best_frame_time(
 
 
 def _feathered_scrim_filter(position: str) -> str:
-    """Generate a 6-band feathered gradient scrim (no hard seam)."""
-    bands = [
-        (0.06, 0.36),
-        (0.14, 0.30),
-        (0.24, 0.24),
-        (0.36, 0.18),
-        (0.50, 0.12),
-        (0.68, 0.06),
-    ]
+    """Generate a smooth 16-band feathered gradient scrim with no visible seam."""
     pos = position.strip().lower()
+    steps = 16
+    max_frac = 0.42
+    per_band_alpha = 0.045
     draws: list[str] = []
     if pos == "top":
-        for alpha, frac in bands:
-            bh = int(round(THUMB_H * frac))
-            draws.append(f"drawbox=x=0:y=0:w={THUMB_W}:h={bh}:color=black@{alpha:.2f}:t=fill")
+        for i in range(steps):
+            frac = max_frac * (1.0 - i / steps)
+            bh = max(2, int(round(THUMB_H * frac)))
+            draws.append(f"drawbox=x=0:y=0:w={THUMB_W}:h={bh}:color=black@{per_band_alpha:.3f}:t=fill")
     elif pos == "middle":
-        for alpha, frac in bands:
-            bh = int(round(THUMB_H * frac * 0.7))
+        for i in range(steps):
+            frac = 0.30 * (1.0 - i / steps)
+            bh = max(2, int(round(THUMB_H * frac)))
             by = (THUMB_H - bh) // 2
-            draws.append(f"drawbox=x=0:y={by}:w={THUMB_W}:h={bh}:color=black@{alpha:.2f}:t=fill")
+            draws.append(f"drawbox=x=0:y={by}:w={THUMB_W}:h={bh}:color=black@{per_band_alpha:.3f}:t=fill")
     else:
-        for alpha, frac in bands:
-            bh = int(round(THUMB_H * frac))
+        for i in range(steps):
+            frac = max_frac * (1.0 - i / steps)
+            bh = max(2, int(round(THUMB_H * frac)))
             by = THUMB_H - bh
-            draws.append(f"drawbox=x=0:y={by}:w={THUMB_W}:h={bh}:color=black@{alpha:.2f}:t=fill")
+            draws.append(f"drawbox=x=0:y={by}:w={THUMB_W}:h={bh}:color=black@{per_band_alpha:.3f}:t=fill")
     return ",".join(draws)
 
 

@@ -7,6 +7,9 @@
     filter: "all",
     jobs: [],
     thumbTarget: null,
+    editTarget: null,
+    publishTarget: null,
+    setupTimer: null,
   };
 
   function openModal(id) { $(id).classList.remove("hidden"); }
@@ -142,7 +145,9 @@
             <span class="muted">${c.start}s–${c.end}s · ${escapeHtml(c.layout_used)} · score ${c.score}</span>
             <div class="clip-actions">
               <button class="ghost-btn" data-dl="${escapeHtml(c.video_url)}" data-name="${escapeHtml(c.filename)}" type="button">Download</button>
+              <button class="ghost-btn" data-edit="${job.id}:${c.index}" type="button">Edit</button>
               <button class="ghost-btn" data-thumb="${job.id}:${c.index}:${escapeHtml(c.title)}" type="button">Thumbnail</button>
+              <button class="ghost-btn" data-pub="${job.id}:${c.index}" type="button">Publish</button>
               <button class="ghost-btn" data-del-clip="${job.id}:${c.index}" type="button">Delete</button>
             </div>
           </div>
@@ -195,6 +200,41 @@
         state.thumbTarget = { jid, idx: Number(idx) };
         $("thHeadline").value = rest.join(":");
         openModal("thumbModal");
+      })
+    );
+    list.querySelectorAll("[data-edit]").forEach((b) =>
+      b.addEventListener("click", () => {
+        const [jid, idxStr] = b.dataset.edit.split(":");
+        const idx = Number(idxStr);
+        const job = state.jobs.find((j) => j.id === jid);
+        const clip = job?.clips?.find((c) => c.index === idx);
+        if (!clip) return;
+        state.editTarget = { jid, idx };
+        $("edTitle").value = clip.title || "";
+        $("edStart").value = clip.start;
+        $("edEnd").value = clip.end;
+        $("edHook").value = clip.hook || "";
+        openModal("editModal");
+      })
+    );
+    list.querySelectorAll("[data-pub]").forEach((b) =>
+      b.addEventListener("click", async () => {
+        const [jid, idxStr] = b.dataset.pub.split(":");
+        const idx = Number(idxStr);
+        const job = state.jobs.find((j) => j.id === jid);
+        const clip = job?.clips?.find((c) => c.index === idx);
+        if (!clip) return;
+        state.publishTarget = { jid, idx };
+        $("pubTitle").value = clip.title || "";
+        $("pubDesc").value = clip.description || "";
+        $("pubTags").value = (clip.hashtags || []).join(", ");
+        try {
+          const yt = await apiJson("/api/youtube");
+          $("publishStatusBox").textContent = yt.connected ? "✓ YouTube connected" : yt.message;
+        } catch (err) {
+          $("publishStatusBox").textContent = err.message;
+        }
+        openModal("publishModal");
       })
     );
     list.querySelectorAll("[data-open-cookies]").forEach((b) =>
@@ -273,6 +313,8 @@
       hook: $("optHook").checked,
       thumbnail: $("optThumb").checked,
       prompt: $("optPrompt").value.trim(),
+      start_time: $("optStartTime").value !== "" ? Number($("optStartTime").value) : null,
+      end_time: $("optEndTime").value !== "" ? Number($("optEndTime").value) : null,
     };
     try {
       if (state.sourceMode === "url") {
@@ -332,12 +374,81 @@
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
+        install_ollama: env.ai.provider === "ollama" && !env.ai.ollama_installed,
         download_whisper: !env.whisper.ok,
         pull_llm: env.ai.provider === "ollama" && !env.ai.model_ready,
         install_cuda: Boolean(env.cuda.needs_runtime),
       }),
     });
-    setTimeout(loadSetupStatus, 800);
+    clearInterval(state.setupTimer);
+    state.setupTimer = setInterval(async () => {
+      const next = await loadSetupStatus();
+      if (!next.task?.running) {
+        clearInterval(state.setupTimer);
+        state.setupTimer = null;
+        loadSettings();
+      }
+    }, 1000);
+    await loadSetupStatus();
+  });
+
+  $("btnImportBrowserCookies").addEventListener("click", async () => {
+    try {
+      await apiJson("/api/cookies/browser", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ browser: $("cookieBrowser").value }),
+      });
+      await loadCookiesStatus();
+    } catch (err) {
+      alert(err.message);
+    }
+  });
+
+  $("btnSaveClipEdit").addEventListener("click", async () => {
+    if (!state.editTarget) return;
+    const { jid, idx } = state.editTarget;
+    try {
+      $("btnSaveClipEdit").disabled = true;
+      await apiJson(`/api/jobs/${jid}/clips/${idx}/edit`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          title: $("edTitle").value.trim(),
+          start: Number($("edStart").value),
+          end: Number($("edEnd").value),
+          text: $("edHook").value.trim(),
+        }),
+      });
+      closeModal("editModal");
+      refreshJobs();
+    } catch (err) {
+      alert(err.message);
+    } finally {
+      $("btnSaveClipEdit").disabled = false;
+    }
+  });
+
+  $("btnPublishClip").addEventListener("click", async () => {
+    if (!state.publishTarget) return;
+    const { jid, idx } = state.publishTarget;
+    const tags = $("pubTags").value.split(",").map((t) => t.trim()).filter(Boolean);
+    try {
+      await apiJson(`/api/jobs/${jid}/clips/${idx}/youtube`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          title: $("pubTitle").value.trim(),
+          description: $("pubDesc").value.trim(),
+          hashtags: tags,
+          privacy: $("pubPrivacy").value,
+        }),
+      });
+      closeModal("publishModal");
+      alert("Uploaded to YouTube Shorts.");
+    } catch (err) {
+      alert(err.message);
+    }
   });
 
   $("btnCookies").addEventListener("click", async () => { await loadCookiesStatus(); openModal("cookiesModal"); });

@@ -124,6 +124,17 @@
         <div class="group-label">Moment Focus (optional)</div>
         <textarea id="optPrompt" rows="2" placeholder="e.g. funny reactions or clutch plays"></textarea>
       </section>
+
+      <section class="group row-2">
+        <div>
+          <div class="group-label">Start (sec)</div>
+          <input id="optStartTime" type="number" min="0" step="1" placeholder="0" />
+        </div>
+        <div>
+          <div class="group-label">End (sec)</div>
+          <input id="optEndTime" type="number" min="1" step="1" placeholder="Full" />
+        </div>
+      </section>
     </aside>
 
     <section class="content">
@@ -238,6 +249,18 @@
         <label class="full">Upload Netscape cookies.txt (auto-filters files &gt; 1 MB)
           <input id="cookiesFile" type="file" accept=".txt,text/plain" />
         </label>
+        <label class="full">Or import directly from browser
+          <div style="display:flex;gap:6px;">
+            <select id="cookieBrowser">
+              <option value="chrome">Chrome</option>
+              <option value="edge">Edge</option>
+              <option value="firefox">Firefox</option>
+              <option value="brave">Brave</option>
+              <option value="safari">Safari</option>
+            </select>
+            <button id="btnImportBrowserCookies" class="ghost-btn" type="button" style="white-space:nowrap;">Import</button>
+          </div>
+        </label>
       </div>
       <div class="modal-foot">
         <button id="btnClearCookies" class="ghost-btn" type="button">Clear</button>
@@ -278,6 +301,67 @@
       <div class="modal-foot">
         <button class="ghost-btn" data-close="thumbModal" type="button">Cancel</button>
         <button id="btnRenderThumb" class="primary-btn inline" type="button">Regenerate</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Clip Edit / Trim Modal -->
+  <div id="editModal" class="modal hidden" role="dialog" aria-modal="true">
+    <div class="modal-card">
+      <div class="modal-head">
+        <h2>Edit &amp; Trim Clip</h2>
+        <button class="icon-btn" data-close="editModal" type="button">×</button>
+      </div>
+      <div class="form-grid">
+        <label class="full">Title
+          <input id="edTitle" type="text" />
+        </label>
+        <label>Start (sec)
+          <input id="edStart" type="number" min="0" step="0.1" />
+        </label>
+        <label>End (sec)
+          <input id="edEnd" type="number" min="0.5" step="0.1" />
+        </label>
+        <label class="full">Hook banner text
+          <input id="edHook" type="text" placeholder="Optional intro banner" />
+        </label>
+      </div>
+      <div class="modal-foot">
+        <button class="ghost-btn" data-close="editModal" type="button">Cancel</button>
+        <button id="btnSaveClipEdit" class="primary-btn inline" type="button">Re-render Clip</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- YouTube Publish Modal -->
+  <div id="publishModal" class="modal hidden" role="dialog" aria-modal="true">
+    <div class="modal-card">
+      <div class="modal-head">
+        <h2>Publish to YouTube Shorts</h2>
+        <button class="icon-btn" data-close="publishModal" type="button">×</button>
+      </div>
+      <div id="publishStatusBox" class="info-box">Checking YouTube connection…</div>
+      <div class="form-grid">
+        <label class="full">Title
+          <input id="pubTitle" type="text" />
+        </label>
+        <label class="full">Description
+          <textarea id="pubDesc" rows="3"></textarea>
+        </label>
+        <label>Hashtags (comma separated)
+          <input id="pubTags" type="text" placeholder="shorts, gaming, clips" />
+        </label>
+        <label>Privacy
+          <select id="pubPrivacy">
+            <option value="private">Private</option>
+            <option value="unlisted">Unlisted</option>
+            <option value="public">Public</option>
+          </select>
+        </label>
+      </div>
+      <div class="modal-foot">
+        <button class="ghost-btn" data-close="publishModal" type="button">Cancel</button>
+        <button id="btnPublishClip" class="primary-btn inline" type="button">Upload Short</button>
       </div>
     </div>
   </div>

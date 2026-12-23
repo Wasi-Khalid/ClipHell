@@ -462,6 +462,7 @@ def delete_clip(job_id: str, index: int):
     jdir = config.JOBS_DIR / job_id
     if target.get("filename"):
         (jdir / target["filename"]).unlink(missing_ok=True)
+    (jdir / f"clip_{index + 1:02d}_thumb.jpg").unlink(missing_ok=True)
     job["clips"] = remaining
     _save_job(job)
     return {"ok": True}
@@ -481,6 +482,8 @@ def get_transcript(job_id: str, start: Optional[float] = None, end: Optional[flo
 
 @app.post("/api/jobs/{job_id}/clips/{index}/edit")
 def edit_clip(job_id: str, index: int, req: ClipEditRequest):
+    if req.end <= req.start:
+        raise HTTPException(status_code=400, detail="End time must be greater than start time")
     job = _get_job_or_404(job_id)
     clip = next((c for c in job.get("clips", []) if c.get("index") == index), None)
     if not clip:
@@ -512,6 +515,7 @@ def edit_clip(job_id: str, index: int, req: ClipEditRequest):
     if req.text is not None:
         clip["hook"] = req.text.strip()
     clip["layout_used"] = info["layout_used"]
+    clip["video_url"] = f"/media/{job_id}/{clip['filename']}?t={int(time.time())}"
     _save_job(job)
     return clip
 
