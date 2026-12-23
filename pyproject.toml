@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "vancroft"
-version = "2.0.1"
+version = "2.0.2"
 description = "Vancroft — Local-first AI video clipper for macOS and Windows"
 requires-python = ">=3.10"
 dependencies = [
@@ -17,15 +17,19 @@ dependencies = [
     "numpy>=1.26",
     "opencv-python-headless>=4.10",
     "faster-whisper>=1.1",
-    "yt-dlp>=2025.1",
+    "yt-dlp[default]>=2025.1",
 ]
 
 [project.optional-dependencies]
 desktop = [
     "pywebview>=5.1",
     "pyinstaller>=6.10",
+    "pillow>=10.0",
 ]
 dev = [
     "pytest>=8.0",
     "httpx>=0.27",
 ]
+
+[tool.setuptools.packages.find]
+include = ["vancroft*"]

@@ -10,3 +10,4 @@ build/
 *.spec
 .pytest_cache/
 .DS_Store
+.idea/

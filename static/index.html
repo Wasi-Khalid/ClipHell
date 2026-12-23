@@ -201,10 +201,16 @@
           <input id="stOllamaModel" type="text" placeholder="qwen3.5:4b" />
         </label>
         <label>Gemini API key
-          <input id="stGeminiKey" type="password" placeholder="Leave blank to keep" />
+          <div style="display:flex;gap:6px;">
+            <input id="stGeminiKey" type="password" placeholder="Leave blank to keep" />
+            <button id="btnClearGemini" class="ghost-btn" type="button" title="Clear Gemini key">Clear</button>
+          </div>
         </label>
         <label>Claude API key
-          <input id="stClaudeKey" type="password" placeholder="Leave blank to keep" />
+          <div style="display:flex;gap:6px;">
+            <input id="stClaudeKey" type="password" placeholder="Leave blank to keep" />
+            <button id="btnClearClaude" class="ghost-btn" type="button" title="Clear Claude key">Clear</button>
+          </div>
         </label>
       </div>
       <div id="gpuStatusLine" class="info-box">Checking hardware…</div>
@@ -325,6 +331,9 @@
         <label class="full">Hook banner text
           <input id="edHook" type="text" placeholder="Optional intro banner" />
         </label>
+        <label class="full">Transcript preview
+          <div id="edTranscript" class="info-box mono" style="max-height:110px;overflow-y:auto;">Loading transcript…</div>
+        </label>
       </div>
       <div class="modal-foot">
         <button class="ghost-btn" data-close="editModal" type="button">Cancel</button>
@@ -360,6 +369,8 @@
         </label>
       </div>
       <div class="modal-foot">
+        <button id="btnConnectYt" class="ghost-btn" type="button">Connect account</button>
+        <div class="spacer"></div>
         <button class="ghost-btn" data-close="publishModal" type="button">Cancel</button>
         <button id="btnPublishClip" class="primary-btn inline" type="button">Upload Short</button>
       </div>

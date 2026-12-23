@@ -169,7 +169,7 @@
             </div>
           </div>
           ${isActive ? `<div class="progress-bar"><div class="progress-fill" style="width:${job.progress || 0}%"></div></div>` : ""}
-          ${job.error ? `<div class="error-box">${escapeHtml(job.error)}${job.error_code === "youtube_auth" ? ` <button class="ghost-btn" data-open-cookies="1" type="button" style="margin-left:8px;">Update cookies</button>` : ""}</div>` : ""}
+          ${job.error ? `<div class="error-box">${escapeHtml(job.error)}${job.error_code === "youtube_auth" ? ` <button class="ghost-btn" data-open-cookies="1" type="button" style="margin-left:8px;">Update cookies</button>` : ""}${job.url && job.url !== "local" ? ` <button class="ghost-btn" data-retry="${job.id}" type="button" style="margin-left:6px;">Retry</button>` : ""}</div>` : ""}
           ${clipsHtml ? `<div class="clips-grid">${clipsHtml}</div>` : ""}
         </article>
       `;
@@ -214,7 +214,14 @@
         $("edStart").value = clip.start;
         $("edEnd").value = clip.end;
         $("edHook").value = clip.hook || "";
+        $("edTranscript").textContent = "Loading transcript…";
         openModal("editModal");
+        apiJson(`/api/jobs/${jid}/transcript?start=${clip.start}&end=${clip.end}`)
+          .then((tr) => {
+            const text = (tr.words || []).map((w) => w.text).join(" ");
+            $("edTranscript").textContent = text || "No transcript words in this range.";
+          })
+          .catch(() => { $("edTranscript").textContent = "Transcript unavailable."; });
       })
     );
     list.querySelectorAll("[data-pub]").forEach((b) =>
@@ -239,6 +246,18 @@
     );
     list.querySelectorAll("[data-open-cookies]").forEach((b) =>
       b.addEventListener("click", () => { loadCookiesStatus(); openModal("cookiesModal"); })
+    );
+    list.querySelectorAll("[data-retry]").forEach((b) =>
+      b.addEventListener("click", async () => {
+        const job = state.jobs.find((j) => j.id === b.dataset.retry);
+        if (!job?.options) return;
+        await apiJson("/api/jobs", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(job.options),
+        });
+        refreshJobs();
+      })
     );
   }
 
@@ -361,6 +380,29 @@
     $("stClaudeKey").value = "";
     await loadSettings();
     closeModal("settingsModal");
+  });
+  $("btnClearGemini").addEventListener("click", async () => {
+    await apiJson("/api/settings", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ clear_gemini: true }),
+    });
+    $("stGeminiKey").value = "";
+    await loadSettings();
+  });
+  $("btnClearClaude").addEventListener("click", async () => {
+    await apiJson("/api/settings", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ clear_claude: true }),
+    });
+    $("stClaudeKey").value = "";
+    await loadSettings();
+  });
+  $("btnConnectYt").addEventListener("click", () => {
+    const url = `${window.location.origin}/api/youtube/connect`;
+    if (window.pywebview?.api?.open_external) window.pywebview.api.open_external(url);
+    else window.open(url, "_blank");
   });
   $("btnOpenDataDir").addEventListener("click", () => window.pywebview?.api?.open_data_dir?.());
   $("btnOpenSetup").addEventListener("click", async () => {

@@ -9,10 +9,30 @@ if (-not $Version) {
     if ($Toml -match 'version\s*=\s*"([^"]+)"') {
         $Version = $Matches[1]
     } else {
-        $Version = "2.0.0"
+        $Version = "2.0.2"
     }
 }
 $Version = $Version.TrimStart("v")
+
+$BuildDir = Join-Path $Root "build"
+$BinStage = Join-Path $BuildDir "win_bin"
+New-Item -ItemType Directory -Force -Path $BinStage | Out-Null
+
+# Bundle self-contained static ffmpeg/ffprobe (includes libass)
+if (-not (Test-Path (Join-Path $BinStage "ffmpeg.exe"))) {
+    $FfZip = Join-Path $BuildDir "ffmpeg.zip"
+    $FfExtract = Join-Path $BuildDir "ffmpeg_tmp"
+    Write-Host "Downloading static ffmpeg essentials (with libass)..."
+    Invoke-WebRequest -Uri "https://www.gyan.dev/ffmpeg/builds/ffmpeg-release-essentials.zip" -OutFile $FfZip
+    if (Test-Path $FfExtract) { Remove-Item $FfExtract -Recurse -Force }
+    Expand-Archive -Path $FfZip -DestinationPath $FfExtract -Force
+    $FfBin = Get-ChildItem -Path $FfExtract -Recurse -Filter "ffmpeg.exe" | Select-Object -First 1
+    $FpBin = Get-ChildItem -Path $FfExtract -Recurse -Filter "ffprobe.exe" | Select-Object -First 1
+    if (-not $FfBin -or -not $FpBin) { throw "ffmpeg.exe or ffprobe.exe not found in archive" }
+    Copy-Item $FfBin.FullName (Join-Path $BinStage "ffmpeg.exe") -Force
+    Copy-Item $FpBin.FullName (Join-Path $BinStage "ffprobe.exe") -Force
+    Remove-Item $FfZip, $FfExtract -Recurse -Force -ErrorAction SilentlyContinue
+}
 
 python scripts/make_icons.py
 
@@ -29,19 +49,24 @@ python -m PyInstaller `
     --add-data "fonts;fonts" `
     --add-data "pyproject.toml;." `
     --collect-data cv2 `
+    --collect-all faster_whisper `
+    --collect-all ctranslate2 `
+    --collect-all yt_dlp_ejs `
+    --collect-all webview `
     --hidden-import vancroft.api `
     --hidden-import vancroft.desktop `
+    --hidden-import uvicorn.logging `
+    --hidden-import uvicorn.loops.auto `
+    --hidden-import uvicorn.protocols.http.auto `
+    --hidden-import uvicorn.protocols.websockets.auto `
+    --hidden-import uvicorn.lifespan.on `
     @IconArgs `
     vancroft_app.py
 
-$BinDir = Join-Path $Root "dist\Vancroft\_internal\bin"
-New-Item -ItemType Directory -Force -Path $BinDir | Out-Null
-foreach ($Tool in @("ffmpeg", "ffprobe")) {
-    $Cmd = Get-Command $Tool -ErrorAction SilentlyContinue
-    if ($Cmd) {
-        Copy-Item $Cmd.Source -Destination $BinDir -Force
-    }
-}
+$OutBin = Join-Path $Root "dist\Vancroft\_internal\bin"
+New-Item -ItemType Directory -Force -Path $OutBin | Out-Null
+Copy-Item (Join-Path $BinStage "ffmpeg.exe") $OutBin -Force
+Copy-Item (Join-Path $BinStage "ffprobe.exe") $OutBin -Force
 
 $Iscc = (Get-Command iscc -ErrorAction SilentlyContinue).Source
 if (-not $Iscc) {
