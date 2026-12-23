@@ -7,6 +7,7 @@ import os
 import re
 import shutil
 import subprocess
+import threading
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Callable, Iterable, Optional
@@ -271,15 +272,48 @@ def parse_json3_words(payload: dict) -> list[TimedWord]:
     return words
 
 
-def _extract_wav_16k(video_path: Path, wav_path: Path) -> None:
-    proc = cancel.run_managed([
-        "ffmpeg", "-y", "-hide_banner", "-loglevel", "error",
-        "-i", str(video_path),
-        "-vn", "-ac", "1", "-ar", "16000",
-        "-f", "wav", str(wav_path),
-    ])
+_whisper_cache_lock = threading.Lock()
+_whisper_model_cache: dict[tuple[str, str, str], object] = {}
+
+
+def _get_whisper_model(model_name: str, device: str, compute_type: str, cpu_threads: int, cache_dir: str):
+    from faster_whisper import WhisperModel
+
+    key = (model_name, device, compute_type)
+    with _whisper_cache_lock:
+        cached = _whisper_model_cache.get(key)
+        if cached is not None:
+            return cached
+        model = WhisperModel(
+            model_name,
+            device=device,
+            compute_type=compute_type,
+            cpu_threads=cpu_threads,
+            download_root=cache_dir,
+        )
+        _whisper_model_cache[key] = model
+        return model
+
+
+def _extract_wav_16k(
+    video_path: Path,
+    wav_path: Path,
+    start_time: Optional[float] = None,
+    end_time: Optional[float] = None,
+) -> float:
+    cmd = ["ffmpeg", "-y", "-hide_banner", "-loglevel", "error"]
+    offset = 0.0
+    if start_time is not None and start_time > 0:
+        offset = float(start_time)
+        cmd += ["-ss", f"{offset:.3f}"]
+    cmd += ["-i", str(video_path)]
+    if end_time is not None and end_time > offset:
+        cmd += ["-t", f"{float(end_time) - offset:.3f}"]
+    cmd += ["-vn", "-ac", "1", "-ar", "16000", "-f", "wav", str(wav_path)]
+    proc = cancel.run_managed(cmd)
     if proc.returncode != 0:
         raise SourceError(f"Audio extraction failed: {(proc.stderr or '').strip()}")
+    return offset
 
 
 def _load_wav_samples(wav_path: Path) -> np.ndarray:
@@ -295,16 +329,24 @@ def transcribe_english_whisper(
     video_path: Path,
     workdir: Path,
     progress_cb: Optional[Callable[[float, str], None]] = None,
+    *,
+    start_time: Optional[float] = None,
+    end_time: Optional[float] = None,
 ) -> list[TimedWord]:
-    """Transcribe audio locally using faster-whisper with CUDA-to-CPU fallback."""
-    from faster_whisper import WhisperModel
-
+    """Transcribe audio locally using cached faster-whisper with live progress & CUDA fallback."""
     settings = config.load_runtime_settings()
     wav_path = workdir / "audio_16k.wav"
     if progress_cb:
         progress_cb(0.25, "Extracting 16 kHz audio for transcription")
-    _extract_wav_16k(video_path, wav_path)
-    audio = _load_wav_samples(wav_path)
+    offset = _extract_wav_16k(video_path, wav_path, start_time=start_time, end_time=end_time)
+    try:
+        audio = _load_wav_samples(wav_path)
+    finally:
+        try:
+            wav_path.unlink(missing_ok=True)
+        except OSError:
+            pass
+    audio_dur = max(1.0, len(audio) / 16000.0)
 
     device, compute_type = config.resolve_whisper_runtime(settings.whisper_device)
     cpu_threads = min(8, os.cpu_count() or 4)
@@ -314,13 +356,7 @@ def transcribe_english_whisper(
     def _run_pass(dev: str, ctype: str) -> list[TimedWord]:
         if progress_cb:
             progress_cb(0.32, f"Transcribing with {settings.whisper_model} ({dev}/{ctype})")
-        model = WhisperModel(
-            settings.whisper_model,
-            device=dev,
-            compute_type=ctype,
-            cpu_threads=cpu_threads,
-            download_root=cache_dir,
-        )
+        model = _get_whisper_model(settings.whisper_model, dev, ctype, cpu_threads, cache_dir)
         segments, _info = model.transcribe(
             audio,
             language="en",
@@ -330,20 +366,29 @@ def transcribe_english_whisper(
             condition_on_previous_text=False,
         )
         collected: list[TimedWord] = []
+        last_pct = 0.32
         for seg in segments:
             cancel.raise_if_cancelled()
+            if progress_cb:
+                frac = min(1.0, max(0.0, float(seg.end) / audio_dur))
+                pct = 0.32 + 0.16 * frac
+                if pct - last_pct >= 0.01:
+                    last_pct = pct
+                    progress_cb(pct, f"Transcribing audio ({int(frac * 100)}%)")
             seg_words = getattr(seg, "words", None) or []
             if seg_words:
                 for w in seg_words:
                     txt = str(w.word).strip()
                     if txt:
-                        collected.append(TimedWord(txt, round(float(w.start), 3), round(float(w.end), 3)))
+                        collected.append(
+                            TimedWord(txt, round(offset + float(w.start), 3), round(offset + float(w.end), 3))
+                        )
             else:
                 tokens = str(seg.text).strip().split()
                 if tokens:
                     span = max(0.05, (float(seg.end) - float(seg.start)) / len(tokens))
                     for i, tok in enumerate(tokens):
-                        ws = float(seg.start) + i * span
+                        ws = offset + float(seg.start) + i * span
                         collected.append(TimedWord(tok, round(ws, 3), round(ws + span, 3)))
         return collected
 
@@ -362,11 +407,20 @@ def load_local_source(
     workdir: Path,
     title: Optional[str] = None,
     progress_cb: Optional[Callable[[float, str], None]] = None,
+    *,
+    start_time: Optional[float] = None,
+    end_time: Optional[float] = None,
 ) -> MediaSource:
     duration, _w, _h = probe_media(video_path)
     if duration > config.MAX_VIDEO_HOURS * 3600:
         raise SourceError(f"Video exceeds maximum duration of {config.MAX_VIDEO_HOURS} hours.")
-    words = transcribe_english_whisper(video_path, workdir, progress_cb)
+    words = transcribe_english_whisper(
+        video_path,
+        workdir,
+        progress_cb,
+        start_time=start_time,
+        end_time=end_time,
+    )
     return MediaSource(
         video_path=video_path,
         title=title or video_path.stem,

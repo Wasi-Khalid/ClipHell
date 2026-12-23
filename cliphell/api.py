@@ -412,7 +412,14 @@ def _execute_job(
             )
         elif local_path is not None:
             _prog(0.03, "Preparing your video", step=1, detail="Loading local file")
-            media = source.load_local_source(local_path, jdir, title=opts.get("title"), progress_cb=_prog)
+            media = source.load_local_source(
+                local_path,
+                jdir,
+                title=opts.get("title"),
+                progress_cb=_prog,
+                start_time=opts.get("start_time"),
+                end_time=opts.get("end_time"),
+            )
         else:
             _prog(0.03, "Reading video details", step=1, detail="Fetching video")
             media = source.download_youtube_source(opts["url"], jdir, progress_cb=_prog)
@@ -642,7 +649,7 @@ def create_job(req: JobCreateRequest):
 
 
 @app.post("/api/jobs/upload")
-async def upload_job(
+def upload_job(
     file: UploadFile = File(...),
     clip_count: int = Form(3),
     min_len: float = Form(30.0),
@@ -684,7 +691,7 @@ async def upload_job(
     jdir = config.JOBS_DIR / job["id"]
     dest = jdir / f"source{Path(safe_name).suffix or '.mp4'}"
     with dest.open("wb") as fh:
-        shutil.copyfileobj(file.file, fh)
+        shutil.copyfileobj(file.file, fh, length=4 * 1024 * 1024)
     _executor.submit(_execute_job, job["id"], opts, dest)
     return _decorate_job(job)
 

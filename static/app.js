@@ -951,16 +951,22 @@
       start_time: $("optStartTime").value !== "" ? Number($("optStartTime").value) : null,
       end_time: $("optEndTime").value !== "" ? Number($("optEndTime").value) : null,
     };
+    const genBtn = $("btnGenerate");
+    const prevLabel = genBtn.textContent;
     try {
       if (state.sourceMode === "url") {
         const url = $("inputUrl").value.trim();
         if (!url) { toast("Enter a YouTube URL first.", "warn"); return; }
+        genBtn.disabled = true;
+        genBtn.textContent = "Starting…";
         await apiJson("/api/jobs", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ url, ...common }) });
         $("inputUrl").value = "";
         toast("Job started — watching live progress", "ok");
       } else {
         const file = $("inputFile").files?.[0];
         if (!file) { toast("Select a local video file first.", "warn"); return; }
+        genBtn.disabled = true;
+        genBtn.textContent = "Uploading…";
         const fd = new FormData();
         fd.append("file", file);
         Object.entries(common).forEach(([k, v]) => { if (v !== null) fd.append(k, String(v)); });
@@ -969,7 +975,12 @@
         toast("Upload complete — processing started", "ok");
       }
       refreshJobs();
-    } catch (err) { toast(err.message, "err"); }
+    } catch (err) {
+      toast(err.message || "Could not start job", "err");
+    } finally {
+      genBtn.disabled = false;
+      genBtn.textContent = prevLabel;
+    }
   });
 
   $("engineBadge").addEventListener("click", async () => { await loadSetupStatus(false); openModal("setupModal"); });
