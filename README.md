@@ -57,4 +57,4 @@ pytest -v
 ```
 
 ## License
-Copyright (c) 2026 ClipHell. All rights reserved. See [LICENSE](LICENSE).
+Copyright (c) 2026 Wasi Khalid / Vancroft. All rights reserved. See [LICENSE](LICENSE) for proprietary terms and [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) for bundled open-source components.

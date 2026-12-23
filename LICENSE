@@ -1,4 +1,55 @@
-Copyright (c) 2026 ClipHell. All rights reserved.
+ClipHell — Proprietary Software License
+Copyright (c) 2026 Wasi Khalid / Vancroft. All rights reserved.
 
-This repository is a clean-room greenfield implementation written from scratch
-against the ClipHell behavioral specification.
+1. OWNERSHIP
+This software, including its source code, compiled binaries, user interface,
+branding, documentation, and associated assets (collectively, the "Software"),
+is the proprietary and confidential property of Wasi Khalid / Vancroft
+("Copyright Holder"). The Software is protected by copyright laws and
+international copyright treaties.
+
+2. LICENSE GRANT AND RESTRICTIONS
+No license or right is granted to you under this Agreement except as expressly
+stated in a separate written license agreement signed by the Copyright Holder.
+Without prior written authorization from the Copyright Holder, you may NOT:
+  a. Copy, reproduce, distribute, publish, sublicense, lease, lend, rent, or
+     otherwise transfer the Software (in source or binary form) to any third
+     party;
+  b. Modify, adapt, translate, or create derivative works based on the Software;
+  c. Decompile, disassemble, reverse engineer, or otherwise attempt to derive
+     the source code of any compiled distribution of the Software, except to
+     the extent expressly permitted by applicable law;
+  d. Remove, alter, or obscure any copyright, trademark, or proprietary notice
+     contained in or displayed by the Software; or
+  e. Use the Software for commercial redistribution, SaaS hosting, or bundling
+     inside another product.
+
+3. TRADEMARKS
+"ClipHell" and "Vancroft" (including associated logos and marks) are trademarks
+of the Copyright Holder. Nothing in this document grants any right to use these
+names or marks without prior written permission.
+
+4. THIRD-PARTY COMPONENTS
+The Software interacts with and/or packages third-party open-source software
+and font assets that remain licensed under their respective terms. Those
+components are NOT covered by this proprietary license. See
+THIRD_PARTY_NOTICES.md for the list of third-party components and licenses.
+
+5. DISCLAIMER OF WARRANTIES
+THE SOFTWARE IS PROVIDED "AS IS" AND "AS AVAILABLE", WITHOUT WARRANTY OF ANY
+KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF
+MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE, TITLE, AND NON-INFRINGEMENT.
+
+6. LIMITATION OF LIABILITY
+TO THE MAXIMUM EXTENT PERMITTED BY APPLICABLE LAW, IN NO EVENT SHALL THE
+COPYRIGHT HOLDER BE LIABLE FOR ANY INDIRECT, INCIDENTAL, SPECIAL, CONSEQUENTIAL,
+OR PUNITIVE DAMAGES, OR ANY LOSS OF PROFITS, REVENUE, DATA, OR USE, ARISING OUT
+OF OR IN CONNECTION WITH THE SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH
+DAMAGES.
+
+7. TERMINATION AND RESERVATION OF RIGHTS
+Any rights granted under a separate agreement terminate automatically upon
+breach of its terms. All rights not expressly granted herein are reserved by
+the Copyright Holder.
+
+Contact: https://github.com/Wasi-Khalid/ClipHell
