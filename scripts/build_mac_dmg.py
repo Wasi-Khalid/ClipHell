@@ -176,6 +176,17 @@ def main() -> None:
 
     # Copy staged CLI tools after PyInstaller so it never rewrites their @loader_path dylibs.
     app_bundle = DIST / "ClipHell.app"
+    plist_path = app_bundle / "Contents" / "Info.plist"
+    if plist_path.is_file():
+        import plistlib
+
+        with plist_path.open("rb") as fh:
+            info = plistlib.load(fh)
+        info["CFBundleShortVersionString"] = version
+        info["CFBundleVersion"] = version
+        info["CFBundleIdentifier"] = "co.vancroft.cliphell"
+        with plist_path.open("wb") as fh:
+            plistlib.dump(info, fh)
     res_bin = app_bundle / "Contents" / "Resources" / "bin"
     if res_bin.exists():
         shutil.rmtree(res_bin)

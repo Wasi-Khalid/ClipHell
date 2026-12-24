@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import io
 import json
+import logging
 import os
 import re
 import shutil
@@ -11,6 +12,7 @@ import time
 import uuid
 import zipfile
 from concurrent.futures import ThreadPoolExecutor
+from logging.handlers import RotatingFileHandler
 from pathlib import Path
 from typing import Optional
 from urllib.parse import urlparse
@@ -22,6 +24,56 @@ from pydantic import BaseModel, Field
 
 from . import audio_peaks, cancel, config, reframing, selector, setup_check, source, thumbnails, youtube
 from .trim import TimedWord
+
+logger = logging.getLogger("cliphell")
+
+
+def _configure_file_logging() -> None:
+    if any(isinstance(h, RotatingFileHandler) for h in logger.handlers):
+        return
+    try:
+        config.DATA_DIR.mkdir(parents=True, exist_ok=True)
+        handler = RotatingFileHandler(
+            config.DATA_DIR / "cliphell.log",
+            maxBytes=2 * 1024 * 1024,
+            backupCount=3,
+            encoding="utf-8",
+        )
+        handler.setFormatter(logging.Formatter("%(asctime)s [%(levelname)s] %(name)s: %(message)s"))
+        logger.setLevel(logging.INFO)
+        logger.addHandler(handler)
+    except OSError:
+        pass
+
+
+def _cleanup_stale_temp_files() -> None:
+    if not config.JOBS_DIR.is_dir():
+        return
+    for pattern in ("*.tmp", "*.part", "audio_16k.wav", "*.ass"):
+        for path in config.JOBS_DIR.glob(f"*/{pattern}"):
+            try:
+                path.unlink(missing_ok=True)
+            except OSError:
+                pass
+
+
+def _check_free_disk_mb(target: Path, min_mb: int = 500) -> None:
+    try:
+        usage = shutil.disk_usage(target if target.exists() else target.parent)
+        free_mb = usage.free / (1024 * 1024)
+        if free_mb < min_mb:
+            raise HTTPException(
+                status_code=507,
+                detail=f"Not enough free disk space ({free_mb:.0f} MB left; need at least {min_mb} MB).",
+            )
+    except HTTPException:
+        raise
+    except OSError:
+        pass
+
+
+_configure_file_logging()
+_cleanup_stale_temp_files()
 
 app = FastAPI(title="ClipHell", version=config.APP_VERSION)
 _executor = ThreadPoolExecutor(max_workers=2, thread_name_prefix="cliphell-job")
@@ -675,6 +727,7 @@ def upload_job(
     ext = Path(safe_name).suffix.lower() or ".mp4"
     if ext not in _ALLOWED_VIDEO_EXTS:
         raise HTTPException(status_code=400, detail="Unsupported video format. Use mp4, mov, mkv, webm, avi, or m4v.")
+    _check_free_disk_mb(config.JOBS_DIR, min_mb=500)
     clean_folder = _normalize_folder(folder)
     opts = {
         "url": "",

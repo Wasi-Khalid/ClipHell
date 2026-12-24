@@ -529,6 +529,14 @@ def download_youtube_source(
     import yt_dlp
 
     workdir.mkdir(parents=True, exist_ok=True)
+    try:
+        free_mb = shutil.disk_usage(workdir).free / (1024 * 1024)
+        if free_mb < 500:
+            raise SourceError(f"Not enough free disk space ({free_mb:.0f} MB left; need at least 500 MB).")
+    except SourceError:
+        raise
+    except OSError:
+        pass
     out_tmpl = str(workdir / "source.%(ext)s")
 
     def _hook(d: dict) -> None:

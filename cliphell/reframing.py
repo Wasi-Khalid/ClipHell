@@ -903,9 +903,16 @@ def render_clip(
         "-movflags", "+faststart",
         str(out_path),
     ]
-    proc = cancel.run_managed(cmd)
-    if proc.returncode != 0:
-        raise RuntimeError(f"ffmpeg render failed: {(proc.stderr or '').strip()}")
+    try:
+        proc = cancel.run_managed(cmd)
+        if proc.returncode != 0:
+            raise RuntimeError(f"ffmpeg render failed: {(proc.stderr or '').strip()}")
+    finally:
+        if ass_path is not None:
+            try:
+                ass_path.unlink(missing_ok=True)
+            except OSError:
+                pass
 
     return {
         "layout_used": resolved_layout,
