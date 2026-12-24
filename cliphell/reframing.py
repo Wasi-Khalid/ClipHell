@@ -511,6 +511,21 @@ def detect_pip_rectangle(
     # Reject implausible overlays
     if not (0.16 * src_w <= w_px <= 0.46 * src_w) or not (0.16 * src_h <= h_px <= 0.48 * src_h):
         return cam_hint
+    # Require persistent edge coverage on both the vertical and horizontal borders.
+    # This prevents animated scenes or ordinary hard cuts from being mistaken
+    # for a real, stationary corner webcam overlay.
+    edge_x = max(0, min(fw - 1, int(round(x_px / sx)))) if on_right else max(0, min(fw - 1, int(round((x_px + w_px) / sx))))
+    edge_y = max(0, min(fh - 1, int(round(y_px / sy)))) if on_bottom else max(0, min(fh - 1, int(round((y_px + h_px) / sy))))
+    y_lo, y_hi = (edge_y, fh) if on_bottom else (0, edge_y)
+    x_lo, x_hi = (edge_x, fw) if on_right else (0, edge_x)
+    y_lo = max(0, min(fh - 1, y_lo))
+    y_hi = max(y_lo + 1, min(fh, y_hi))
+    x_lo = max(0, min(fw - 1, x_lo))
+    x_hi = max(x_lo + 1, min(fw, x_hi))
+    vertical_coverage = float(persist[y_lo:y_hi, edge_x].mean())
+    horizontal_coverage = float(persist[edge_y, x_lo:x_hi].mean())
+    if vertical_coverage < 0.22 or horizontal_coverage < 0.22:
+        return cam_hint
     return PixelRect(x_px, y_px, w_px, h_px).clamped(src_w, src_h)
 
 

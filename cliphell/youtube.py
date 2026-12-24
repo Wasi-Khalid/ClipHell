@@ -13,7 +13,7 @@ from . import config
 
 TOKEN_PATH: Path = config.DATA_DIR / "youtube_oauth.json"
 _oauth_states_lock = threading.Lock()
-_oauth_states: dict[str, str] = {}
+_oauth_states: dict[str, tuple[str, float]] = {}
 
 
 class YouTubeNotConfiguredError(RuntimeError):
@@ -61,7 +61,7 @@ def start_oauth(redirect_uri: str) -> str:
 
     state = secrets.token_urlsafe(24)
     with _oauth_states_lock:
-        _oauth_states[state] = redirect_uri
+        _oauth_states[state] = (redirect_uri, time.time() + 600)
 
     params = {
         "client_id": cfg["client_id"],
@@ -92,8 +92,11 @@ def finish_oauth(code: str, state: str) -> dict:
     if not cfg:
         raise YouTubeNotConfiguredError("YouTube OAuth credentials are not configured.")
     with _oauth_states_lock:
-        redirect_uri = _oauth_states.pop(state, None)
-    if not redirect_uri:
+        oauth_state = _oauth_states.pop(state, None)
+    if oauth_state is None:
+        raise YouTubeAuthError("Invalid or expired OAuth state. Try connecting again.")
+    redirect_uri, expires_at = oauth_state
+    if time.time() >= expires_at:
         raise YouTubeAuthError("Invalid or expired OAuth state. Try connecting again.")
 
     import requests

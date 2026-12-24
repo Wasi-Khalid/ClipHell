@@ -1,3 +1,5 @@
+import os
+
 from fastapi.testclient import TestClient
 
 from cliphell import config, setup_check
@@ -133,3 +135,32 @@ def test_upload_job_rejects_non_video_extension():
         files={"file": ("notes.txt", b"not a video", "text/plain")},
     )
     assert r.status_code == 400
+
+
+def test_json_job_rejects_inverted_or_negative_ranges():
+    client = TestClient(app)
+    assert client.post("/api/jobs", json={
+        "url": "https://youtube.com/watch?v=test",
+        "min_len": 60,
+        "max_len": 30,
+    }).status_code == 422
+    assert client.post("/api/jobs", json={
+        "url": "https://youtube.com/watch?v=test",
+        "start_time": 20,
+        "end_time": 10,
+    }).status_code == 422
+
+
+def test_clear_api_key_aliases(monkeypatch, tmp_path):
+    monkeypatch.setattr(config, "ENV_PATH", tmp_path / ".env")
+    monkeypatch.setenv("GEMINI_API_KEY", "gemini")
+    monkeypatch.setenv("GOOGLE_API_KEY", "google")
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "anthropic")
+    monkeypatch.setenv("ANTHROPIC_AUTH_TOKEN", "anthropic-token")
+
+    config.update_settings(clear_gemini=True, clear_claude=True)
+
+    assert "GEMINI_API_KEY" not in os.environ
+    assert "GOOGLE_API_KEY" not in os.environ
+    assert "ANTHROPIC_API_KEY" not in os.environ
+    assert "ANTHROPIC_AUTH_TOKEN" not in os.environ

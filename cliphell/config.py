@@ -304,6 +304,10 @@ def update_settings(
     ENV_PATH.parent.mkdir(parents=True, exist_ok=True)
     if not ENV_PATH.exists():
         ENV_PATH.write_text("", encoding="utf-8")
+    try:
+        os.chmod(ENV_PATH, 0o600)
+    except OSError:
+        pass
 
     def _write(key: str, value: Optional[str], remove: bool = False) -> None:
         if remove or value is None or not value.strip():
@@ -335,11 +339,13 @@ def update_settings(
 
     if clear_gemini:
         _write("GEMINI_API_KEY", None, remove=True)
+        _write("GOOGLE_API_KEY", None, remove=True)
     elif gemini_api_key is not None and gemini_api_key.strip():
         _write("GEMINI_API_KEY", gemini_api_key)
 
     if clear_claude:
         _write("ANTHROPIC_API_KEY", None, remove=True)
+        _write("ANTHROPIC_AUTH_TOKEN", None, remove=True)
     elif anthropic_api_key is not None and anthropic_api_key.strip():
         _write("ANTHROPIC_API_KEY", anthropic_api_key)
 

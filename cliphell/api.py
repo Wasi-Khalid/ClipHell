@@ -20,7 +20,7 @@ from urllib.parse import urlparse
 from fastapi import FastAPI, File, Form, HTTPException, Request, UploadFile
 from fastapi.responses import FileResponse, JSONResponse, RedirectResponse, Response, StreamingResponse
 from fastapi.staticfiles import StaticFiles
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, model_validator
 
 from . import audio_peaks, cancel, config, reframing, selector, setup_check, source, thumbnails, youtube
 from .trim import TimedWord
@@ -248,6 +248,18 @@ class JobCreateRequest(BaseModel):
     highlight_keywords: bool = True
     emoji: bool = False
     thumbnail: bool = True
+
+    @model_validator(mode="after")
+    def validate_ranges(self):
+        if self.max_len < self.min_len:
+            raise ValueError("max_len must be greater than or equal to min_len")
+        if self.start_time is not None and self.start_time < 0:
+            raise ValueError("start_time must be at or after 0")
+        if self.end_time is not None and self.end_time <= 0:
+            raise ValueError("end_time must be greater than 0")
+        if self.start_time is not None and self.end_time is not None and self.end_time <= self.start_time:
+            raise ValueError("end_time must be greater than start_time")
+        return self
 
 
 class JobUpdateRequest(BaseModel):
@@ -727,6 +739,19 @@ def upload_job(
     ext = Path(safe_name).suffix.lower() or ".mp4"
     if ext not in _ALLOWED_VIDEO_EXTS:
         raise HTTPException(status_code=400, detail="Unsupported video format. Use mp4, mov, mkv, webm, avi, or m4v.")
+    clip_count = max(1, min(12, clip_count))
+    if min_len < 5.0 or min_len > 180.0:
+        raise HTTPException(status_code=400, detail="Minimum clip length must be between 5 and 180 seconds.")
+    if max_len < 10.0 or max_len > 240.0:
+        raise HTTPException(status_code=400, detail="Maximum clip length must be between 10 and 240 seconds.")
+    if max_len < min_len:
+        raise HTTPException(status_code=400, detail="Maximum clip length must be greater than or equal to minimum clip length.")
+    if start_time is not None and start_time < 0:
+        raise HTTPException(status_code=400, detail="Start time must be at or after 0.")
+    if end_time is not None and end_time <= 0:
+        raise HTTPException(status_code=400, detail="End time must be greater than 0.")
+    if start_time is not None and end_time is not None and end_time <= start_time:
+        raise HTTPException(status_code=400, detail="End time must be greater than start time.")
     _check_free_disk_mb(config.JOBS_DIR, min_mb=500)
     clean_folder = _normalize_folder(folder)
     opts = {
@@ -960,6 +985,14 @@ def edit_clip(job_id: str, index: int, req: ClipEditRequest):
     src_path = Path(job.get("source_path", ""))
     if not src_path.is_file():
         raise HTTPException(status_code=400, detail="Source video missing")
+    try:
+        source_duration, _src_w, _src_h = source.probe_media(src_path)
+    except source.SourceError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    if req.start >= source_duration:
+        raise HTTPException(status_code=400, detail="Start time is beyond the source duration.")
+    if req.end > source_duration + 0.001:
+        raise HTTPException(status_code=400, detail="End time is beyond the source duration.")
     with _jobs_lock:
         if job_id in _active_edits:
             raise HTTPException(status_code=409, detail="A clip in this job is already being re-rendered.")
@@ -974,20 +1007,26 @@ def edit_clip(job_id: str, index: int, req: ClipEditRequest):
         )
         opts = job.get("options", {})
         out_file = config.JOBS_DIR / job_id / clip["filename"]
-        info = reframing.render_clip(
-            src_path,
-            out_file,
-            req.start,
-            req.end,
-            render_words,
-            aspect=opts.get("aspect", "9:16"),
-            layout=opts.get("layout", "auto"),
-            style=opts.get("style", "yellow"),
-            hook_text=(edited_text if edited_text is not None and len(edited_text.split()) <= 8 else clip.get("hook", "")),
-            trim_pauses=bool(opts.get("trim_pauses", False)),
-            highlight_keywords=bool(opts.get("highlight_keywords", True)),
-            use_emoji=bool(opts.get("emoji", False)),
-        )
+        temp_file = out_file.with_name(f".{out_file.stem}.tmp{out_file.suffix}")
+        temp_file.unlink(missing_ok=True)
+        try:
+            info = reframing.render_clip(
+                src_path,
+                temp_file,
+                req.start,
+                req.end,
+                render_words,
+                aspect=opts.get("aspect", "9:16"),
+                layout=opts.get("layout", "auto"),
+                style=opts.get("style", "yellow"),
+                hook_text=(edited_text if edited_text is not None and len(edited_text.split()) <= 8 else clip.get("hook", "")),
+                trim_pauses=bool(opts.get("trim_pauses", False)),
+                highlight_keywords=bool(opts.get("highlight_keywords", True)),
+                use_emoji=bool(opts.get("emoji", False)),
+            )
+            os.replace(temp_file, out_file)
+        finally:
+            temp_file.unlink(missing_ok=True)
         clip["start"] = round(req.start, 2)
         clip["end"] = round(req.end, 2)
         clip["length"] = round(max(0.1, req.end - req.start), 1)
