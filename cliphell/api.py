@@ -582,7 +582,7 @@ def _execute_job(
                 "hashtags": pick.hashtags,
                 "start": round(clip_start, 2),
                 "end": round(clip_end, 2),
-                "length": round(max(0.1, clip_end - clip_start), 1),
+                "length": info.get("length", round(max(0.1, clip_end - clip_start), 1)),
                 "layout_used": info["layout_used"],
                 "width": info["width"],
                 "height": info["height"],

@@ -105,6 +105,20 @@ html, body {
 }
 .brand-by-logo { height: 11px; width: auto; display: block; opacity: 0.88; }
 
+.top-version-pill {
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 10.5px;
+  font-weight: 600;
+  color: #a1a1aa;
+  background: #17171c;
+  border: 1px solid #2b2b34;
+  border-radius: 999px;
+  padding: 2px 7px;
+  letter-spacing: 0.02em;
+  margin-left: 4px;
+}
+.top-version-pill:empty { display: none; }
+
 .top-btn, .ghost-btn {
   display: inline-flex;
   align-items: center;

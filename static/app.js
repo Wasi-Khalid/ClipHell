@@ -807,7 +807,9 @@
 
   async function loadSettings() {
     const s = await apiJson("/api/settings");
-    $("appVersionBadge").textContent = `v${s.app_version}`;
+    const vText = `v${s.app_version}`;
+    if ($("appVersionBadge")) $("appVersionBadge").textContent = vText;
+    if ($("topVersionBadge")) $("topVersionBadge").textContent = vText;
     $("stProvider").value = s.ai_provider || "";
     $("stWhisperModel").value = s.whisper_model;
     $("stWhisperDevice").value = s.whisper_device;

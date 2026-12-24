@@ -758,7 +758,10 @@ def build_filter_graph(
             )
 
     if ass_path is not None:
-        esc_ass = _escape_filter_path(ass_path)
+        if not ass_path.is_absolute() and len(ass_path.parts) == 1:
+            esc_ass = ass_path.name
+        else:
+            esc_ass = _escape_filter_path(ass_path)
         esc_fonts = captions.fonts_dir_escaped()
         stages.append(f"[vcomp]ass='{esc_ass}':fontsdir='{esc_fonts}'[vout]")
     else:
@@ -811,6 +814,22 @@ def render_clip(
         refined = detect_pip_rectangle(video_path, start, end, src_w, src_h, cam_hint=cam_rect)
         if refined is not None:
             cam_rect = refined
+        # If two streamers sit side-by-side inside the webcam box, keep the full box instead of zooming onto one face
+        if cam_rect is not None and cam_face is not None:
+            dual_frames = 0
+            for _t, boxes in samples:
+                in_cam = [
+                    b for b in boxes
+                    if cam_rect.x <= b[0] * src_w <= cam_rect.x + cam_rect.w
+                    and cam_rect.y <= b[1] * src_h <= cam_rect.y + cam_rect.h
+                    and b[2] <= 0.22
+                ]
+                if len(in_cam) >= 2:
+                    xs = [b[0] for b in in_cam]
+                    if max(xs) - min(xs) >= 0.05:
+                        dual_frames += 1
+            if dual_frames >= max(2, int(len(samples) * 0.2)):
+                cam_face = None
     podcast_boxes = detect_podcast_boxes(samples) if resolved_layout == "podcast" else None
     podcast_pair = (
         (podcast_boxes[0][0], podcast_boxes[1][0])
@@ -878,7 +897,7 @@ def render_clip(
         camera_path=pan_path,
         podcast_pair=podcast_pair,
         podcast_boxes=podcast_boxes,
-        ass_path=ass_path,
+        ass_path=Path(ass_path.name) if ass_path is not None else None,
         keep_ranges=keep_ranges,
         has_audio=has_audio,
         audio_streams=audio_streams,
@@ -920,7 +939,7 @@ def render_clip(
         str(out_path),
     ]
     try:
-        proc = cancel.run_managed(cmd)
+        proc = cancel.run_managed(cmd, cwd=str(out_path.parent))
         if proc.returncode != 0:
             raise RuntimeError(f"ffmpeg render failed: {(proc.stderr or '').strip()}")
     finally:
@@ -930,10 +949,12 @@ def render_clip(
             except OSError:
                 pass
 
+    actual_len = sum(e - s for s, e in keep_ranges) if keep_ranges else max(0.0, end - start)
     return {
         "layout_used": resolved_layout,
         "width": out_w,
         "height": out_h,
+        "length": round(max(0.1, actual_len), 1),
         "trimmed": bool(keep_ranges),
         "cam_rect": (
             {"x": cam_rect.x, "y": cam_rect.y, "w": cam_rect.w, "h": cam_rect.h}
