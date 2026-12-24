@@ -110,6 +110,22 @@ def _clean_text(text: str) -> str:
     return " ".join(cleaned.split()).strip(" ,;:-")
 
 
+def _pick_best_hook(lines: Sequence[str], max_words: int = 5) -> str:
+    """Choose the punchiest non-filler hook from a clip's lines."""
+    for ln in lines:
+        hk = _make_short_hook(ln, max_words=max_words)
+        if hk and len(hk.split()) >= 2:
+            # Skip bare interrogative fragments like "What's that?" when other lines exist
+            if hk.lower().strip("?!.") in {"whats that", "what is that", "who is that", "hold on", "come on", "wait a second"}:
+                continue
+            return hk
+    for ln in lines:
+        hk = _make_short_hook(ln, max_words=max_words)
+        if hk:
+            return hk
+    return ""
+
+
 def _trim_words(text: str, max_chars: int = 160) -> str:
     """Truncate cleanly at a word boundary without chopping a word in half."""
     clean = _clean_text(text)
@@ -119,20 +135,54 @@ def _trim_words(text: str, max_chars: int = 160) -> str:
     return f"{cut}…" if cut else clean[:max_chars]
 
 
-def _make_short_hook(text: str, max_words: int = 6) -> str:
-    """Keep a tight, punchy 3-6 word on-screen hook banner with no trailing clutter."""
+_HOOK_LEADING_FILLER_RE = re.compile(
+    r"^(?:(?:gosh|oh(?:\s+my\s+god)?|ugh|ah+|eh+|uh+|um+|hmm+|well|so|yeah+|yep|yup|no\s+way\s+wait|okay|ok|alright|"
+    r"you\s+know|i\s+mean|like|basically|honestly|literally|actually|right|hey|yo|bro|dude|man|guys|listen)[\s,!.?]+)+",
+    re.I,
+)
+_HOOK_TRAILING_WEAK = {
+    "the", "a", "an", "to", "of", "and", "or", "for", "with", "in", "on", "at", "by",
+    "is", "was", "are", "were", "be", "been", "she", "he", "it", "they", "we", "i",
+    "you", "that", "this", "but", "so", "if", "just", "like", "know", "mean", "very",
+}
+
+
+def _dedupe_consecutive_words(text: str) -> str:
+    words = text.split()
+    out: list[str] = []
+    for w in words:
+        key = re.sub(r"[^a-z0-9]", "", w.lower())
+        prev_key = re.sub(r"[^a-z0-9]", "", out[-1].lower()) if out else ""
+        if key and key == prev_key:
+            continue
+        out.append(w)
+    return " ".join(out)
+
+
+def _make_short_hook(text: str, max_words: int = 5) -> str:
+    """Keep a tight, punchy 2-5 word on-screen hook banner with zero filler or dangling pronouns."""
     clean = _clean_text(text).strip('"\'“”‘’')
     if not clean:
         return ""
+    # Drop raw duplicate stutters ("I mean, I mean, I mean" -> "I mean")
+    clean = _dedupe_consecutive_words(clean)
     first_sent = re.split(r"(?<=[.?!])\s+", clean)[0].strip()
-    words = first_sent.split()
+    # Strip throat-clearing openers like "Gosh, you know," / "I mean," / "Yeah, well,"
+    stripped = _HOOK_LEADING_FILLER_RE.sub("", first_sent).strip(" ,;:-–—")
+    candidate = stripped if len(stripped.split()) >= 2 else first_sent
+    words = candidate.split()
     if len(words) > max_words:
         trimmed = " ".join(words[:max_words]).rstrip(",;:-–—")
-        # Avoid leaving dangling filler/article words at the end
-        while trimmed and trimmed.split()[-1].lower() in {"the", "a", "an", "to", "of", "and", "or", "for", "with", "in", "on", "is", "was"}:
-            trimmed = " ".join(trimmed.split()[:-1]).rstrip(",;:-–—")
-        return trimmed or " ".join(words[:max_words])
-    return first_sent.rstrip(",;:-–—")
+    else:
+        trimmed = " ".join(words).rstrip(",;:-–—")
+    # Avoid ending on dangling articles, prepositions, or pronouns ("GOSH, YOU KNOW, SHE")
+    while trimmed and trimmed.split()[-1].lower().strip(".,!?") in _HOOK_TRAILING_WEAK:
+        trimmed = " ".join(trimmed.split()[:-1]).rstrip(",;:-–—")
+    # Reject 0-1 word junk hooks like "YEAH" or "WELL"
+    final_words = [w for w in trimmed.split() if re.sub(r"[^a-zA-Z0-9]", "", w)]
+    if len(final_words) < 2:
+        return ""
+    return " ".join(final_words[:max_words])
 
 
 _EDITOR_SYSTEM = (
@@ -213,7 +263,7 @@ def select_heuristic(
                     start=round(start_t, 2),
                     end=round(sentences[j].end, 2),
                     title=title or "Highlight",
-                    hook=_make_short_hook(best_line, max_words=5),
+                    hook=_pick_best_hook(text_parts, max_words=5),
                     score=score,
                     reason="Strong pacing and reaction cues for a standalone Short.",
                     description=_trim_words(joined, 180),

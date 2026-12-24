@@ -129,3 +129,12 @@ def test_gemini_and_claude_api_requests_include_system_prompt_and_schema(monkeyp
     assert c_hdr["x-api-key"] == "test-claude-key"
     assert c_body["system"] == selector._EDITOR_SYSTEM
     assert c_body["max_tokens"] == 4096
+
+
+def test_hook_cleaner_strips_filler_stutters_and_dangling_pronouns():
+    assert selector._make_short_hook("Gosh, you know, she") == ""
+    assert selector._make_short_hook("I mean, I mean, I mean") == ""
+    assert selector._make_short_hook("Yeah, well, run now!") == "run now!"
+    assert selector._make_short_hook("pawning, pawning guy") == "pawning, guy"
+    assert selector._pick_best_hook(["What's that?", "He missed the final shot!"]) == "He missed the final shot!"
+

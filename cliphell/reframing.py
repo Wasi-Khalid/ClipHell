@@ -461,7 +461,27 @@ def _face_zoom_crop(
     return PixelRect(int(round(x)), int(round(y)), int(round(cw)), int(round(ch))).clamped(src_w, src_h)
 
 
-def detect_pip_rectangle(
+def _cluster_stationary_faces(
+    samples: Sequence[tuple[float, Sequence[NormBox]]],
+    anchor: NormBox,
+) -> tuple[float, float, float, float]:
+    """Return normalized (min_cx, max_cx, min_cy, max_cy) spanning all faces near the anchor webcam."""
+    near = [
+        b
+        for _t, boxes in samples
+        for b in boxes
+        if b[2] <= 0.22
+        and abs(b[0] - anchor[0]) <= 0.14
+        and abs(b[1] - anchor[1]) <= 0.14
+    ] or [anchor]
+    min_x = max(0.01, min(b[0] - b[2] * 0.55 for b in near))
+    max_x = min(0.99, max(b[0] + b[2] * 0.55 for b in near))
+    min_y = max(0.01, min(b[1] - b[3] * 0.55 for b in near))
+    max_y = min(0.99, max(b[1] + b[3] * 0.55 for b in near))
+    return (min_x, max_x, min_y, max_y)
+
+
+def _detect_pip_with_score(
     video_path: Path,
     start: float,
     end: float,
@@ -469,31 +489,43 @@ def detect_pip_rectangle(
     src_h: int,
     cam_hint: Optional[PixelRect] = None,
     face_box: Optional[NormBox] = None,
-) -> Optional[PixelRect]:
-    """Detect the persistent rectangular corner PiP overlay around a known face using edge-jump analysis.
+    face_bounds: Optional[tuple[float, float, float, float]] = None,
+) -> tuple[Optional[PixelRect], float]:
+    """Detect a persistent rectangular PiP overlay via per-frame temporal step-edge persistence.
 
-    Replaces noisy Canny edge accumulation with a median temporal frame via a single ffmpeg pipe
-    and sharp horizontal/vertical step-edge coverage checks (>4.0 luma jump, >=55% border coverage).
+    Samples frames evenly across [start, end] and measures the fraction of frames where a
+    sharp pixel border exists at the exact same coordinate. Protects the entire stationary
+    face cluster so an internal edge (shoulder, chair, doorway) can never slice off a streamer.
+    Returns (rect_or_none, min_inner_border_persistence_score).
     """
     if not video_path.is_file():
-        return cam_hint
+        return None, 0.0
     if face_box is not None:
-        fx, fy, _fw, _fh = face_box
+        fx, fy, fw, fh = face_box
     elif cam_hint is not None:
         fx = (cam_hint.x + cam_hint.w / 2.0) / max(1, src_w)
         fy = (cam_hint.y + cam_hint.h / 2.0) / max(1, src_h)
+        fw, fh = 0.06, 0.10
     else:
-        return cam_hint
+        return None, 0.0
+
+    if face_bounds is not None:
+        fb_x0, fb_x1, fb_y0, fb_y1 = face_bounds
+    else:
+        fb_x0, fb_x1 = max(0.01, fx - fw * 0.55), min(0.99, fx + fw * 0.55)
+        fb_y0, fb_y1 = max(0.01, fy - fh * 0.55), min(0.99, fy + fh * 0.55)
 
     w_px, h_px = 480, 270
-    span = max(2.0, min(15.0, end - start))
+    span = max(2.0, end - start)
+    n_target = 20 if span >= 12.0 else max(4, int(round(span)))
+    fps = n_target / span
     proc = cancel.track_popen(
         [
             "ffmpeg", "-loglevel", "error",
             "-ss", f"{start:.3f}",
             "-t", f"{span:.3f}",
             "-i", str(video_path.resolve()),
-            "-an", "-vf", f"fps=1,scale={w_px}:{h_px}",
+            "-an", "-vf", f"fps={fps:.5f},scale={w_px}:{h_px}",
             "-f", "rawvideo", "-pix_fmt", "gray", "-",
         ],
         stdout=subprocess.PIPE,
@@ -503,12 +535,12 @@ def detect_pip_rectangle(
     fb = w_px * h_px
     try:
         assert proc.stdout is not None
-        while len(frames) < 15:
+        while len(frames) < n_target:
             cancel.raise_if_cancelled()
             buf = proc.stdout.read(fb)
             if len(buf) < fb:
                 break
-            frames.append(np.frombuffer(buf, dtype=np.uint8).reshape(h_px, w_px))
+            frames.append(np.frombuffer(buf, dtype=np.uint8).reshape(h_px, w_px).astype(np.float32))
     finally:
         cancel.untrack_popen(proc)
         if proc.stdout:
@@ -516,112 +548,156 @@ def detect_pip_rectangle(
         proc.wait()
     cancel.raise_if_cancelled()
     if len(frames) < 3:
-        return cam_hint
+        return None, 0.0
 
-    med = np.median(np.stack(frames, axis=0), axis=0)
+    arr = np.stack(frames, axis=0)  # (T, H, W)
+    # Per-frame persistent gradient map: fraction of frames with a sharp step-edge (>6.0 luma jump)
+    h_edge = (np.abs(arr[:, 1:, :] - arr[:, :-1, :]) > 6.0).mean(axis=0)  # (H-1, W)
+    v_edge = (np.abs(arr[:, :, 1:] - arr[:, :, :-1]) > 6.0).mean(axis=0)  # (H, W-1)
+
     fx_px = min(max(4, int(fx * w_px)), w_px - 5)
     fy_px = min(max(4, int(fy * h_px)), h_px - 5)
+    bx0_px = min(max(2, int(fb_x0 * w_px)), w_px - 4)
+    bx1_px = min(max(bx0_px + 2, int(fb_x1 * w_px)), w_px - 2)
+    by0_px = min(max(2, int(fb_y0 * h_px)), h_px - 4)
+    by1_px = min(max(by0_px + 2, int(fb_y1 * h_px)), h_px - 2)
 
-    # Search all 4 directions around (fx_px, fy_px) so ANY webcam placement works:
-    # corner (flush or inset), mid-left/mid-right (flush or inset), top-center/bottom-center.
-    top_lo = max(2, fy_px - int(0.45 * h_px))
-    top_hi = max(top_lo + 1, fy_px - 4)
-    bot_lo = min(h_px - 3, fy_px + 4)
-    bot_hi = min(h_px - 2, fy_px + int(0.45 * h_px))
-    left_lo = max(2, fx_px - int(0.45 * w_px))
-    left_hi = max(left_lo + 1, fx_px - 4)
-    right_lo = min(w_px - 3, fx_px + 4)
-    right_hi = min(w_px - 2, fx_px + int(0.45 * w_px))
+    top_lo = max(2, by0_px - int(0.42 * h_px))
+    top_hi = max(top_lo + 1, by0_px - 2)
+    bot_lo = min(h_px - 3, by1_px + 2)
+    bot_hi = min(h_px - 2, by1_px + int(0.42 * h_px))
+    left_lo = max(2, bx0_px - int(0.42 * w_px))
+    left_hi = max(left_lo + 1, bx0_px - 2)
+    right_lo = min(w_px - 3, bx1_px + 2)
+    right_hi = min(w_px - 2, bx1_px + int(0.42 * w_px))
 
-    def _strongest_h_edge(y0: int, y1: int, ca: int, cb: int) -> tuple[int, float]:
-        if y1 - y0 < 4 or cb - ca < 10:
+    def _best_h(y0: int, y1: int, ca: int, cb: int) -> tuple[int, float]:
+        if y1 - y0 < 3 or cb - ca < 8:
             return y0, 0.0
-        diff = (np.abs(med[y0:y1, ca:cb] - med[y0 - 1 : y1 - 1, ca:cb]) > 4.0).mean(axis=1)
-        idx = int(np.argmax(diff))
-        return idx + y0, float(diff[idx])
+        prof = h_edge[y0 - 1 : y1 - 1, ca:cb].mean(axis=1)
+        idx = int(np.argmax(prof))
+        return idx + y0, float(prof[idx])
 
-    def _strongest_v_edge(x0: int, x1: int, ra: int, rb: int) -> tuple[int, float]:
-        if x1 - x0 < 4 or rb - ra < 10:
+    def _best_v(x0: int, x1: int, ra: int, rb: int) -> tuple[int, float]:
+        if x1 - x0 < 3 or rb - ra < 8:
             return x0, 0.0
-        diff = (np.abs(med[ra:rb, x0:x1] - med[ra:rb, x0 - 1 : x1 - 1]) > 4.0).mean(axis=0)
-        idx = int(np.argmax(diff))
-        return idx + x0, float(diff[idx])
+        prof = v_edge[ra:rb, x0 - 1 : x1 - 1].mean(axis=0)
+        idx = int(np.argmax(prof))
+        return idx + x0, float(prof[idx])
 
-    # Initial horizontal span around face for finding top/bottom edges
-    col_a = max(2, fx_px - int(0.14 * w_px)) if fx >= 0.30 else 2
-    col_b = min(w_px - 2, fx_px + int(0.14 * w_px)) if fx <= 0.70 else w_px - 2
-    if fx > 0.70:
-        col_a = fx_px
-    elif fx < 0.30:
-        col_b = fx_px
+    # Search initial horizontal strip around the entire face cluster
+    col_a = max(2, bx0_px - 8) if fx > 0.30 else 2
+    col_b = min(w_px - 2, bx1_px + 8) if fx < 0.70 else w_px - 2
+    if fx <= 0.30:
+        col_b = min(w_px - 2, max(bx1_px + 8, int(0.22 * w_px)))
+    elif fx >= 0.70:
+        col_a = max(2, min(bx0_px - 8, int(0.78 * w_px)))
 
-    cand_top, top_cov = _strongest_h_edge(top_lo, top_hi, col_a, col_b)
-    cand_bot, bot_cov = _strongest_h_edge(bot_lo, bot_hi, col_a, col_b)
+    cand_top, top_cov = _best_h(top_lo, top_hi, col_a, col_b)
+    cand_bot, bot_cov = _best_h(bot_lo, bot_hi, col_a, col_b)
 
-    if top_cov >= 0.55 and bot_cov >= 0.55:
-        ry0_px, ry1_px = cand_top, cand_bot
-    elif fy >= 0.5 and top_cov >= 0.55:
-        ry0_px, ry1_px = cand_top, h_px
-    elif fy < 0.5 and bot_cov >= 0.55:
-        ry0_px, ry1_px = 0, cand_bot
-    else:
-        return cam_hint
+    y_opts: list[tuple[int, int, list[int]]] = []
+    if top_cov >= 0.50 and bot_cov >= 0.50:
+        y_opts.append((cand_top, cand_bot, [cand_top, cand_bot]))
+    if fy >= 0.50 and top_cov >= 0.50:
+        y_opts.append((cand_top, h_px, [cand_top]))
+    if fy < 0.50 and bot_cov >= 0.50:
+        y_opts.append((0, cand_bot, [cand_bot]))
+    if not y_opts:
+        return None, 0.0
 
-    if (ry1_px - ry0_px) < int(0.14 * h_px):
-        return cam_hint
+    best_rect: Optional[PixelRect] = None
+    best_score = 0.0
 
-    row_a = max(2, ry0_px + 2)
-    row_b = min(h_px - 2, ry1_px - 2)
-    cand_left, left_cov = _strongest_v_edge(left_lo, left_hi, row_a, row_b)
-    cand_right, right_cov = _strongest_v_edge(right_lo, right_hi, row_a, row_b)
+    for ry0_init, ry1_init, _y_inner in y_opts:
+        if (ry1_init - ry0_init) < int(0.14 * h_px) or (ry1_init - ry0_init) > int(0.55 * h_px):
+            continue
+        row_a = max(2, ry0_init + 2)
+        row_b = min(h_px - 2, ry1_init - 2)
+        cand_left, left_cov = _best_v(left_lo, left_hi, row_a, row_b)
+        cand_right, right_cov = _best_v(right_lo, right_hi, row_a, row_b)
 
-    if left_cov >= 0.55 and right_cov >= 0.55:
-        rx0_px, rx1_px = cand_left, cand_right
-    elif fx >= 0.5 and left_cov >= 0.55:
-        rx0_px, rx1_px = cand_left, w_px
-    elif fx < 0.5 and right_cov >= 0.55:
-        rx0_px, rx1_px = 0, cand_right
-    else:
-        return cam_hint
+        x_opts: list[tuple[int, int]] = []
+        # Strongly prefer flush left/right frame edges when the face is near that side
+        if fx <= 0.32 and right_cov >= 0.50:
+            x_opts.append((0, cand_right))
+        if fx >= 0.68 and left_cov >= 0.50:
+            x_opts.append((cand_left, w_px))
+        # Allow inset/floating/top-center/bottom-center when BOTH left & right inner borders are sharp
+        if left_cov >= 0.58 and right_cov >= 0.58:
+            x_opts.append((cand_left, cand_right))
+        if fx > 0.32 and fx < 0.68:
+            if left_cov >= 0.50 and right_cov >= 0.50:
+                x_opts.append((cand_left, cand_right))
 
-    if (rx1_px - rx0_px) < int(0.12 * w_px):
-        return cam_hint
+        for rx0_px, rx1_px in x_opts:
+            rw = (rx1_px - rx0_px) / w_px
+            rh = (ry1_init - ry0_init) / h_px
+            if not (0.12 <= rw <= 0.50 and 0.14 <= rh <= 0.55):
+                continue
+            if not (rx0_px <= bx0_px and bx1_px <= rx1_px and ry0_init <= by0_px and by1_px <= ry1_init):
+                continue
+            ca2 = max(2, rx0_px + 2)
+            cb2 = min(w_px - 2, rx1_px - 2)
+            ra2 = max(2, ry0_init + 2)
+            rb2 = min(h_px - 2, ry1_init - 2)
+            inner_covs: list[float] = []
+            ry0_px, ry1_px = ry0_init, ry1_init
+            ok = True
+            if ry0_px > 0:
+                ry0_px, tc2 = _best_h(max(top_lo, ry0_px - 2), min(top_hi, ry0_px + 3), ca2, cb2)
+                if tc2 < 0.45:
+                    ok = False
+                inner_covs.append(tc2)
+            if ry1_px < h_px:
+                ry1_px, bc2 = _best_h(max(bot_lo, ry1_px - 2), min(bot_hi, ry1_px + 3), ca2, cb2)
+                if bc2 < 0.45:
+                    ok = False
+                inner_covs.append(bc2)
+            if rx0_px > 0:
+                _, lc2 = _best_v(max(left_lo, rx0_px - 2), min(left_hi, rx0_px + 3), ra2, rb2)
+                if lc2 < 0.55:
+                    ok = False
+                inner_covs.append(lc2)
+            if rx1_px < w_px:
+                _, rc2 = _best_v(max(right_lo, rx1_px - 2), min(right_hi, rx1_px + 3), ra2, rb2)
+                if rc2 < 0.55:
+                    ok = False
+                inner_covs.append(rc2)
+            if not ok or not inner_covs:
+                continue
 
-    # Re-verify inner horizontal edges around the detected border (never jump into the streamer's face)
-    col_a2 = max(2, rx0_px + 2)
-    col_b2 = min(w_px - 2, rx1_px - 2)
-    if ry0_px > 0:
-        t_lo, t_hi = max(top_lo, ry0_px - 2), min(top_hi, ry0_px + 3)
-        if t_hi > t_lo:
-            ry0_px, t_cov2 = _strongest_h_edge(t_lo, t_hi, col_a2, col_b2)
-        else:
-            t_cov2 = top_cov
-        if t_cov2 < 0.38:
-            return cam_hint
-    if ry1_px < h_px:
-        b_lo, b_hi = max(bot_lo, ry1_px - 2), min(bot_hi, ry1_px + 3)
-        if b_hi > b_lo:
-            ry1_px, b_cov2 = _strongest_h_edge(b_lo, b_hi, col_a2, col_b2)
-        else:
-            b_cov2 = bot_cov
-        if b_cov2 < 0.38:
-            return cam_hint
+            # Small bonus for flush side/corner boxes so internal edges don't win over real frame edges
+            flush_bonus = 0.04 if (rx0_px == 0 or rx1_px == w_px) else 0.0
+            score = min(inner_covs) * 0.6 + (sum(inner_covs) / len(inner_covs)) * 0.4 + flush_bonus
+            if score > best_score:
+                best_score = score
+                best_rect = PixelRect(
+                    int(round((rx0_px / w_px) * src_w)),
+                    int(round((ry0_px / h_px) * src_h)),
+                    int(round(((rx1_px - rx0_px) / w_px) * src_w)),
+                    int(round(((ry1_px - ry0_px) / h_px) * src_h)),
+                ).clamped(src_w, src_h)
 
-    rx0, rx1 = rx0_px / w_px, rx1_px / w_px
-    ry0, ry1 = ry0_px / h_px, ry1_px / h_px
-    if not (
-        0.12 <= (rx1 - rx0) <= 0.50
-        and 0.14 <= (ry1 - ry0) <= 0.55
-        and rx0 <= fx <= rx1
-        and ry0 <= fy <= ry1
-    ):
-        return cam_hint
+    return best_rect, round(best_score, 4)
 
-    x_px = int(round(rx0 * src_w))
-    y_px = int(round(ry0 * src_h))
-    w_out = int(round((rx1 - rx0) * src_w))
-    h_out = int(round((ry1 - ry0) * src_h))
-    return PixelRect(x_px, y_px, w_out, h_out).clamped(src_w, src_h)
+
+def detect_pip_rectangle(
+    video_path: Path,
+    start: float,
+    end: float,
+    src_w: int,
+    src_h: int,
+    cam_hint: Optional[PixelRect] = None,
+    face_box: Optional[NormBox] = None,
+    face_bounds: Optional[tuple[float, float, float, float]] = None,
+) -> Optional[PixelRect]:
+    """Detect the persistent rectangular PiP overlay around a known face using temporal edge persistence."""
+    rect, _score = _detect_pip_with_score(
+        video_path, start, end, src_w, src_h,
+        cam_hint=cam_hint, face_box=face_box, face_bounds=face_bounds,
+    )
+    return rect if rect is not None else cam_hint
 
 
 def split_would_overlap_cam(
@@ -910,6 +986,59 @@ def build_filter_graph(
     return ";".join(stages), uses_trim
 
 
+def detect_video_webcam_rect(
+    video_path: Path,
+    duration: float,
+    windows: Optional[Sequence[tuple[float, float]]] = None,
+) -> Optional[PixelRect]:
+    """Find a single consensus PiP webcam box across multiple clip windows of the same video.
+
+    Prevents per-clip drift (e.g. dark horror scenes failing to see a border that is crystal clear
+    in brighter parts of the same stream). Returns a PixelRect only when at least one window locks
+    a sharp persistent border (score >= 0.55), picking the median of the strongest locked rects.
+    """
+    if not video_path.is_file() or duration < 2.0:
+        return None
+    _dur, src_w, src_h = probe_media(video_path)
+    if windows:
+        probe_wins = list(windows)[:5]
+    else:
+        span = min(30.0, max(6.0, duration * 0.08))
+        probe_wins = [
+            (max(0.0, duration * frac - span / 2.0), min(duration, duration * frac + span / 2.0))
+            for frac in (0.12, 0.35, 0.62, 0.85)
+        ]
+
+    locked: list[tuple[float, PixelRect]] = []
+    for s, e in probe_wins:
+        if e - s < 2.0:
+            continue
+        samples = detect_faces_in_clip(video_path, s, e)
+        face = estimate_corner_face_box(samples)
+        if face is None:
+            continue
+        hint = estimate_corner_webcam(samples, src_w, src_h)
+        f_bounds = _cluster_stationary_faces(samples, face)
+        rect, score = _detect_pip_with_score(
+            video_path, s, e, src_w, src_h,
+            cam_hint=hint, face_box=face, face_bounds=f_bounds,
+        )
+        if rect is not None and score >= 0.55:
+            locked.append((score, rect))
+
+    if not locked:
+        return None
+    # Keep candidates close to the best score and take elementwise median for rock-solid stability
+    best_s = max(sc for sc, _r in locked)
+    good = [r for sc, r in locked if sc >= best_s - 0.15]
+    return PixelRect(
+        int(round(statistics.median(r.x for r in good))),
+        int(round(statistics.median(r.y for r in good))),
+        int(round(statistics.median(r.w for r in good))),
+        int(round(statistics.median(r.h for r in good))),
+    ).clamped(src_w, src_h)
+
+
 def render_clip(
     video_path: Path,
     out_path: Path,
@@ -925,6 +1054,7 @@ def render_clip(
     highlight_keywords: bool = True,
     use_emoji: bool = False,
     normalize_audio: bool = True,
+    cam_rect_override: Optional[PixelRect] = None,
 ) -> dict:
     """Render a vertical/square/landscape clip with reframing and burned-in captions."""
     video_path = video_path.resolve()
@@ -950,13 +1080,31 @@ def render_clip(
         cam_face = estimate_corner_face_box(samples)
 
     is_split = resolved_layout in ("split_50_50", "split_70_30", "split_30_70", "split_40_60", "cam_top_30_70", "cam_top_50_50")
+    pip_locked = False
+    pip_score = 0.0
     if is_split:
-        if cam_rect is not None:
-            refined = detect_pip_rectangle(
-                video_path, start, end, src_w, src_h, cam_hint=cam_rect, face_box=cam_face
+        face_bounds = _cluster_stationary_faces(samples, cam_face) if cam_face is not None else None
+        if cam_rect is not None or cam_rect_override is not None:
+            refined, pip_score = _detect_pip_with_score(
+                video_path, start, end, src_w, src_h,
+                cam_hint=cam_rect or cam_rect_override,
+                face_box=cam_face,
+                face_bounds=face_bounds,
             )
-            if refined is not None:
+            if refined is not None and pip_score >= 0.55:
                 cam_rect = refined
+                pip_locked = True
+                # When a sharp PiP border is locked, ALWAYS fit the full box cleanly
+                # (keeps both streamers, head + shoulders + mic, never hyper-zooms on glasses)
+                cam_face = None
+            elif cam_rect_override is not None:
+                cam_rect = cam_rect_override
+                pip_locked = True
+                cam_face = None
+            elif refined is not None:
+                cam_rect = refined
+                pip_locked = True
+                cam_face = None
             game_frac = {
                 "split_50_50": 0.50,
                 "split_70_30": 0.70,
@@ -970,12 +1118,12 @@ def render_clip(
                 # Fail closed instead of rendering double faces or overlapping panels
                 close_frames = sum(1 for _t, boxes in samples if any(b[2] >= 0.07 for b in boxes))
                 resolved_layout = "fill" if close_frames >= max(3, int(len(samples) * 0.5)) else "fit"
-                cam_rect, cam_face, is_split = None, None, False
+                cam_rect, cam_face, is_split, pip_locked = None, None, False, False
         else:
             # Fail closed when no stationary corner webcam was found
             close_frames = sum(1 for _t, boxes in samples if any(b[2] >= 0.07 for b in boxes))
             resolved_layout = "fill" if close_frames >= max(3, int(len(samples) * 0.5)) else "fit"
-            cam_face, is_split = None, False
+            cam_face, is_split, pip_locked = None, False, False
 
         # If two streamers sit side-by-side inside the webcam box, keep the full box instead of zooming onto one face
         if is_split and cam_rect is not None and cam_face is not None:
@@ -1151,4 +1299,6 @@ def render_clip(
             {"x": cam_rect.x, "y": cam_rect.y, "w": cam_rect.w, "h": cam_rect.h}
             if cam_rect else None
         ),
+        "pip_locked": bool(pip_locked),
+        "pip_score": float(pip_score),
     }

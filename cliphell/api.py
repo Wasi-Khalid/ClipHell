@@ -531,6 +531,23 @@ def _execute_job(
 
         rendered_clips: list[dict] = []
         total = len(picks)
+        req_layout = (opts.get("layout") or "auto").strip().lower()
+        is_split_req = req_layout in (
+            "auto", "split", "split_50_50", "split_70_30", "split_30_70", "split_40_60",
+            "streamer_50_50", "streamer_70_30", "streamer_30_70", "streamer_40_60",
+            "cam_top_30_70", "cam_top_50_50",
+        )
+        consensus_cam: Optional[reframing.PixelRect] = None
+        if is_split_req and picks:
+            probe_windows = [
+                pad_clip_bounds(p.start, p.end, media.words, media.duration, opts.get("start_time"), opts.get("end_time"))
+                for p in picks[:5]
+            ]
+            try:
+                consensus_cam = reframing.detect_video_webcam_rect(media.video_path, media.duration, probe_windows)
+            except Exception:
+                consensus_cam = None
+
         for idx, pick in enumerate(picks):
             cancel.raise_if_cancelled()
             _prog(
@@ -561,7 +578,12 @@ def _execute_job(
                 trim_pauses=bool(opts.get("trim_pauses", False)),
                 highlight_keywords=bool(opts.get("highlight_keywords", True)),
                 use_emoji=bool(opts.get("emoji", False)),
+                cam_rect_override=consensus_cam,
             )
+            # If we hadn't locked consensus yet and this clip locked a strong PiP box, reuse it
+            if consensus_cam is None and info.get("pip_locked") and info.get("cam_rect"):
+                c = info["cam_rect"]
+                consensus_cam = reframing.PixelRect(c["x"], c["y"], c["w"], c["h"])
 
             thumb_url = None
             if opts.get("thumbnail", True):

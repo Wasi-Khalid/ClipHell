@@ -160,6 +160,29 @@ def test_mid_edge_webcam_centers_on_face_and_detects_pip_box(tmp_path: Path):
     assert abs((pip.y + pip.h) - 460) <= 20
 
 
+def test_consensus_webcam_keeps_gameplay_dead_center(tmp_path: Path):
+    if not shutil.which("ffmpeg"):
+        pytest.skip("ffmpeg not installed")
+    src = tmp_path / "stream.mp4"
+    subprocess.run([
+        "ffmpeg", "-y", "-hide_banner", "-loglevel", "error",
+        "-f", "lavfi", "-i", "color=c=#182018:s=1920x1080:d=4:r=10",
+        "-vf", "drawbox=x=0:y=412:w=408:h=308:color=#dce8f0:t=fill",
+        "-c:v", "libx264", "-pix_fmt", "yuv420p", str(src),
+    ], check=True)
+    # Cluster protection: two side-by-side faces inside the PiP box must stay inside the detected rect
+    pip = reframing.detect_pip_rectangle(
+        src, 0.0, 4.0, 1920, 1080,
+        face_box=(0.12, 0.52, 0.05, 0.09),
+        face_bounds=(0.02, 0.16, 0.45, 0.62),
+    )
+    assert pip is not None
+    assert pip.x == 0 and abs(pip.w - 408) <= 20
+    g_crop = reframing.centered_gameplay_crop(1920, 1080, 1080, 1344, pip, pad=4)
+    assert abs((g_crop.x + g_crop.w / 2.0) - 960.0) <= 2.0
+
+
+
 @pytest.mark.skipif(not shutil.which("ffmpeg"), reason="ffmpeg not installed")
 @pytest.mark.parametrize(
     "label,bx,by,bw,bh,fx,fy",
