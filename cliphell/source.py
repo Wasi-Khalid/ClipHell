@@ -484,6 +484,42 @@ def _fetch_json(url: str) -> dict:
     return resp.json()
 
 
+def _fetch_captions_via_ytdlp(url: str, workdir: Path, track: str) -> list[TimedWord]:
+    """Fetch a single English json3 caption track using yt-dlp (with cookies & JS runtime)."""
+    import yt_dlp
+
+    opts: dict = {
+        "skip_download": True,
+        "writesubtitles": True,
+        "writeautomaticsub": True,
+        "subtitleslangs": [track],
+        "subtitlesformat": "json3",
+        "outtmpl": str(workdir / "source.%(ext)s"),
+        "quiet": True,
+        "no_warnings": True,
+        "noplaylist": True,
+        "retries": 3,
+    }
+    if config.COOKIES_PATH.is_file():
+        opts["cookiefile"] = str(config.COOKIES_PATH)
+    if shutil.which("deno"):
+        opts["js_runtimes"] = {"deno": {}}
+    elif shutil.which("node"):
+        opts["js_runtimes"] = {"node": {}}
+    try:
+        with yt_dlp.YoutubeDL(opts) as ydl:
+            ydl.download([url])
+    except Exception:
+        return []
+    sub = workdir / f"source.{track}.json3"
+    if not sub.is_file():
+        return []
+    try:
+        return parse_json3_words(json.loads(sub.read_text(encoding="utf-8")))
+    except Exception:
+        return []
+
+
 def download_youtube_source(
     url: str,
     workdir: Path,
@@ -511,6 +547,7 @@ def download_youtube_source(
         "noplaylist": True,
         "quiet": True,
         "no_warnings": True,
+        "retries": 5,
         "progress_hooks": [_hook],
     }
     if config.COOKIES_PATH.is_file():
@@ -529,7 +566,7 @@ def download_youtube_source(
             duration = float(info.get("duration") or 0.0)
             if duration > config.MAX_VIDEO_HOURS * 3600:
                 raise SourceError(f"Video exceeds maximum duration of {config.MAX_VIDEO_HOURS} hours.")
-            info = ydl.extract_info(url, download=True)
+            ydl.download([url])
             cancel.raise_if_cancelled()
     except cancel.JobCancelledError:
         raise
@@ -545,7 +582,7 @@ def download_youtube_source(
     mp4_candidates = sorted(workdir.glob("source.*"))
     video_path = next((p for p in mp4_candidates if p.suffix.lower() == ".mp4"), None)
     if not video_path:
-        video_path = next((p for p in mp4_candidates if p.is_file()), None)
+        video_path = next((p for p in mp4_candidates if p.suffix.lower() in (".mkv", ".webm", ".mp4")), None)
     if not video_path:
         raise SourceError("Downloaded video file was not found.")
 
@@ -553,21 +590,28 @@ def download_youtube_source(
     title = str(info.get("title") or video_path.stem)
 
     # Prefer manual English captions, then automatic English captions.
+    # Use yt-dlp first (inherits cookies & JS runtime); fall back to direct URL fetch.
     words: list[TimedWord] = []
     origin = "none"
     sub_pick = pick_english_caption_track(info.get("subtitles") or {}) or pick_english_caption_track(
         info.get("automatic_captions") or {}
     )
     if sub_pick:
-        _lang, cap_url = sub_pick
-        try:
-            words = parse_json3_words(_fetch_json(cap_url))
-            if words:
-                origin = "youtube"
-        except Exception:
-            words = []
+        lang_code, cap_url = sub_pick
+        if progress_cb:
+            progress_cb(0.32, "Getting YouTube captions")
+        words = _fetch_captions_via_ytdlp(url, workdir, lang_code)
+        if not words and cap_url:
+            try:
+                words = parse_json3_words(_fetch_json(cap_url))
+            except Exception:
+                words = []
+        if words:
+            origin = "youtube"
 
     if not words:
+        if progress_cb:
+            progress_cb(0.32, "No captions from YouTube, transcribing audio")
         words = transcribe_english_whisper(video_path, workdir, progress_cb)
         origin = "whisper" if words else "none"
 

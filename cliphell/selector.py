@@ -239,6 +239,7 @@ def _build_prompt(
     hi: Optional[int] = None,
     title: str = "",
     audio_peaks: Optional[Sequence[tuple[float, float]]] = None,
+    include_schema_hint: bool = True,
 ) -> str:
     end_idx = len(sentences) if hi is None else min(len(sentences), hi)
     peaks = list(audio_peaks or [])
@@ -255,8 +256,7 @@ def _build_prompt(
         rows.append(f"[{i}] ({_fmt_mmss(sentences[i].start)}-{_fmt_mmss(sentences[i].end)}){tag} {txt}")
     numbered = "\n".join(rows)
     hype_note = (
-        "\nLines tagged [HYPE] align with loud audio energy spikes (screams, laughter, big reactions, or action drops)—"
-        "favor clips that build into or climax on those moments when they also make sense standalone.\n"
+        "\nLines tagged [HYPE] align with loud audio energy spikes; favor them when they stand alone.\n"
         if has_hype else ""
     )
     safe_topic = " ".join(re.sub(r"(?i)</?user_request>|[\"<>]", " ", user_prompt).split())
@@ -267,6 +267,13 @@ def _build_prompt(
         "Prefer moments matching this topic, while ensuring every pick stands alone as a strong Short."
         if safe_topic else ""
     )
+    schema_hint = (
+        '\nReturn them best first as JSON matching:\n'
+        '{"clips":[{"start_line":0,"end_line":5,"title":"Scroll-stopping title under 60 chars",'
+        '"hook":"3-6 punchy words","score":82,"reason":"One crisp sentence on why this works as a Short",'
+        '"description":"Clean 1-2 sentence post caption","hashtags":["shorts"]}]}'
+        if include_schema_hint else ""
+    )
     header = f"Video title: {title.strip()}\n\n" if title.strip() else ""
     return (
         f"{header}"
@@ -274,12 +281,8 @@ def _build_prompt(
         f"{hype_note}\n"
         f"Pick the {clip_count} best moments for Shorts. Each clip must run between {min_len:.0f} and {max_len:.0f} seconds, "
         "measured from the start time of start_line to the end time of end_line, and be a contiguous run of lines. "
-        "Spread picks across different parts of the video. Clips must not overlap or share lines. "
-        "Avoid the very beginning intro unless it is genuinely the strongest standalone moment. "
-        "Return them best first as JSON matching:\n"
-        '{"clips":[{"start_line":0,"end_line":5,"title":"Scroll-stopping title under 60 chars",'
-        '"hook":"3-6 punchy words","score":82,"reason":"One crisp sentence on why this works as a Short",'
-        '"description":"Clean 1-2 sentence post caption","hashtags":["shorts"]}]}'
+        "Clips must not overlap. Return them best first."
+        f"{schema_hint}"
         f"{focus}"
     )
 
@@ -368,11 +371,17 @@ def _unload_ollama(settings: config.RuntimeSettings) -> None:
 
 def _call_ollama(prompt: str, settings: config.RuntimeSettings, *, unload_after: bool = True) -> dict:
     try:
-        from . import setup_check
-
-        setup_check._ensure_ollama_running(settings.ollama_url, timeout=15.0)
+        r = requests.get(f"{settings.ollama_url}/api/version", timeout=2)
+        reachable = r.status_code == 200
     except Exception:
-        pass
+        reachable = False
+    if not reachable:
+        try:
+            from . import setup_check
+
+            setup_check._ensure_ollama_running(settings.ollama_url, timeout=15.0)
+        except Exception:
+            pass
     try:
         resp = requests.post(
             f"{settings.ollama_url}/api/chat",
@@ -440,13 +449,13 @@ def _call_ollama_chunked(
 ) -> list[ClipCandidate]:
     chunks = _chunk_sentence_ranges(sentences, max_len)
     if len(chunks) <= 1:
-        # Ask for a couple extra candidates so deduplication still yields clip_count distinct picks
-        ask_n = min(10, clip_count + 2)
+        # Ask for exact clip_count (matching Vancroft speed); _backfill_missing_clips handles rare overlaps
         ai_prompt = _build_prompt(
-            sentences, ask_n, min_len, max_len, user_prompt, title=title, audio_peaks=audio_peaks
+            sentences, clip_count, min_len, max_len, user_prompt,
+            title=title, audio_peaks=audio_peaks, include_schema_hint=False,
         )
         data = _call_ollama(ai_prompt, settings)
-        raw_picks = _picks_to_candidates(data, sentences, ask_n, min_len=min_len, max_len=max_len)
+        raw_picks = _picks_to_candidates(data, sentences, clip_count + 2, min_len=min_len, max_len=max_len)
         return _dedupe_candidates(raw_picks, clip_count)
 
     per_chunk = max(1, min(3, -(-clip_count * 2 // len(chunks))))
@@ -456,7 +465,7 @@ def _call_ollama_chunked(
         for lo, hi in chunks:
             ai_prompt = _build_prompt(
                 sentences, per_chunk, min_len, max_len, user_prompt,
-                lo=lo, hi=hi, title=title, audio_peaks=audio_peaks,
+                lo=lo, hi=hi, title=title, audio_peaks=audio_peaks, include_schema_hint=False,
             )
             try:
                 data = _call_ollama(ai_prompt, settings, unload_after=False)
