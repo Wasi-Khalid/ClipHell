@@ -263,7 +263,23 @@ def build_ass_script(
             f"{{\\an8\\pos({x_px},{hook_y})\\fad(120,250)}}{clean_hook}"
         )
 
-    for group in _chunk_words(words):
+    # Sanitize words: drop pure punctuation tokens and guarantee monotonic non-overlapping times
+    clean_words: list[TimedWord] = []
+    for w in sorted(words, key=lambda item: (float(item.start), float(item.end))):
+        tok = (w.text or "").strip()
+        if not tok or not any(ch.isalnum() for ch in tok):
+            continue
+        ws = max(0.0, float(w.start))
+        we = max(ws + 0.04, float(w.end))
+        if clean_words and ws < clean_words[-1].start:
+            ws = clean_words[-1].start
+        if clean_words and we <= ws:
+            we = ws + 0.04
+        clean_words.append(TimedWord(tok, ws, we))
+
+    # Build raw caption intervals first, then clamp every event strictly so zero overlaps occur
+    raw_events: list[tuple[float, float, str]] = []
+    for group in _chunk_words(clean_words):
         texts = [_escape_ass(w.text.upper() if style["upper"] else w.text) for w in group]
         kw_set = set(select_keyword_indices([w.text for w in group], max_items=1)) if highlight_keywords else set()
         emo_at: Optional[int] = None
@@ -278,9 +294,11 @@ def build_ass_script(
                     break
 
         for active_idx, word in enumerate(group):
-            ev_start = format_ass_time(word.start)
-            ev_end = format_ass_time(
-                group[active_idx + 1].start if active_idx + 1 < len(group) else max(word.end, word.start + 0.18)
+            s_t = max(0.0, float(word.start))
+            e_t = (
+                max(s_t, float(group[active_idx + 1].start))
+                if active_idx + 1 < len(group)
+                else max(float(word.end), s_t + 0.18)
             )
             rendered_tokens: list[str] = []
             for j, tok in enumerate(texts):
@@ -303,11 +321,17 @@ def build_ass_script(
                     styled = f"{styled} {emo_str}"
                 rendered_tokens.append(styled)
             pop_in = r"{\fscx84\fscy84\t(0,85,\fscx100\fscy100)}" if active_idx == 0 else ""
-            line_body = " ".join(rendered_tokens)
-            events.append(
-                f"Dialogue: 1,{ev_start},{ev_end},Caption,,0,0,0,,"
-                f"{{\\an5\\pos({x_px},{y_px})}}{pop_in}{line_body}"
-            )
+            raw_events.append((s_t, e_t, f"{{\\an5\\pos({x_px},{y_px})}}{pop_in}{' '.join(rendered_tokens)}"))
+
+    prev_end = 0.0
+    for i, (s_t, e_t, payload) in enumerate(raw_events):
+        next_start = raw_events[i + 1][0] if i + 1 < len(raw_events) else e_t
+        cs = max(s_t, prev_end)
+        ce = min(e_t, next_start) if i + 1 < len(raw_events) else e_t
+        if ce <= cs + 0.01:
+            continue
+        prev_end = ce
+        events.append(f"Dialogue: 1,{format_ass_time(cs)},{format_ass_time(ce)},Caption,,0,0,0,,{payload}")
 
     return header + "\n" + "\n".join(events) + "\n"
 

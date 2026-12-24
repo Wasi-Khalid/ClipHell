@@ -667,17 +667,29 @@ def _detect_pip_with_score(
             if not ok or not inner_covs:
                 continue
 
+            # Inset detected INNER borders slightly (never touching frame edges 0 or src_w/src_h)
+            # so a 1-6px sliver of gameplay/outline never bleeds along the webcam edge.
+            inset_x = max(4, int(round(src_w * 0.003)))
+            inset_y = max(4, int(round(src_h * 0.004)))
+            ix0 = rx0_px / w_px
+            ix1 = rx1_px / w_px
+            iy0 = ry0_px / h_px
+            iy1 = ry1_px / h_px
+            px0 = 0 if rx0_px == 0 else int(round(ix0 * src_w)) + inset_x
+            py0 = 0 if ry0_px == 0 else int(round(iy0 * src_h)) + inset_y
+            px1 = src_w if rx1_px == w_px else int(round(ix1 * src_w)) - inset_x
+            py1 = src_h if ry1_px == h_px else int(round(iy1 * src_h)) - inset_y
+            cand_w = px1 - px0
+            cand_h = py1 - py0
+            if cand_w < int(src_w * 0.10) or cand_h < int(src_h * 0.12):
+                continue
+
             # Small bonus for flush side/corner boxes so internal edges don't win over real frame edges
             flush_bonus = 0.04 if (rx0_px == 0 or rx1_px == w_px) else 0.0
             score = min(inner_covs) * 0.6 + (sum(inner_covs) / len(inner_covs)) * 0.4 + flush_bonus
             if score > best_score:
                 best_score = score
-                best_rect = PixelRect(
-                    int(round((rx0_px / w_px) * src_w)),
-                    int(round((ry0_px / h_px) * src_h)),
-                    int(round(((rx1_px - rx0_px) / w_px) * src_w)),
-                    int(round(((ry1_px - ry0_px) / h_px) * src_h)),
-                ).clamped(src_w, src_h)
+                best_rect = PixelRect(px0, py0, cand_w, cand_h).clamped(src_w, src_h)
 
     return best_rect, round(best_score, 4)
 

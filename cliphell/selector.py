@@ -144,6 +144,9 @@ _HOOK_TRAILING_WEAK = {
     "the", "a", "an", "to", "of", "and", "or", "for", "with", "in", "on", "at", "by",
     "is", "was", "are", "were", "be", "been", "she", "he", "it", "they", "we", "i",
     "you", "that", "this", "but", "so", "if", "just", "like", "know", "mean", "very",
+    "between", "about", "into", "from", "over", "under", "through", "after", "before",
+    "until", "without", "within", "around", "have", "has", "had", "which", "who",
+    "where", "when", "while", "because", "than", "then", "really", "your", "their", "his", "her",
 }
 
 

@@ -136,5 +136,32 @@ def test_hook_cleaner_strips_filler_stutters_and_dangling_pronouns():
     assert selector._make_short_hook("I mean, I mean, I mean") == ""
     assert selector._make_short_hook("Yeah, well, run now!") == "run now!"
     assert selector._make_short_hook("pawning, pawning guy") == "pawning, guy"
+    assert selector._make_short_hook("A mysterious phone call between") == "A mysterious phone call"
+    assert selector._make_short_hook("Someone claims to have") == "Someone claims"
     assert selector._pick_best_hook(["What's that?", "He missed the final shot!"]) == "He missed the final shot!"
+
+
+def test_ass_events_never_overlap_even_with_bad_transcript_timestamps():
+    bad_words = [
+        TimedWord("cruises.", 1.13, 1.45),
+        TimedWord("to", 1.09, 1.34),
+        TimedWord(".", 2.09, 3.09),
+        TimedWord("for", 1.45, 1.61),
+        TimedWord("now!", 1.55, 2.10),
+    ]
+    script = captions.build_ass_script(bad_words, 1080, 1920, style_id="clean")
+
+    def _sec(ts: str) -> float:
+        h, m, s = ts.split(":")
+        return int(h) * 3600 + int(m) * 60 + float(s)
+
+    spans = []
+    for line in script.splitlines():
+        if line.startswith("Dialogue: 1,"):
+            parts = line.split(",", 3)
+            spans.append((_sec(parts[1]), _sec(parts[2])))
+    assert len(spans) >= 2
+    for (s1, e1), (s2, e2) in zip(spans, spans[1:]):
+        assert e1 <= s2 + 1e-6, f"Overlapping ASS caption events: {(s1, e1)} vs {(s2, e2)}"
+
 
