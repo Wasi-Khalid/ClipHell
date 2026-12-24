@@ -123,7 +123,11 @@ def detect_faces_in_clip(
 def estimate_corner_face_box(
     samples: Sequence[tuple[float, Sequence[NormBox]]],
 ) -> Optional[NormBox]:
-    """Find a stationary small off-center face belonging to a corner webcam overlay."""
+    """Find a stationary small face belonging to a corner webcam overlay.
+
+    Strongly prefers true vertical+horizontal corners over mid-height faces
+    (such as game characters standing on the left/right side of a cutscene).
+    """
     cands: list[tuple[int, NormBox]] = [
         (i, b)
         for i, (_t, boxes) in enumerate(samples)
@@ -136,10 +140,22 @@ def estimate_corner_face_box(
     def _near(a: NormBox, b: NormBox, r: float) -> bool:
         return abs(a[0] - b[0]) <= r and abs(a[1] - b[1]) <= r
 
-    anchor = max(
-        (b for _i, b in cands),
-        key=lambda a: len({i for i, b in cands if _near(a, b, 0.06)}),
-    )
+    def _is_true_corner(b: NormBox) -> bool:
+        return (b[0] < 0.36 or b[0] > 0.64) and (b[1] < 0.34 or b[1] > 0.64)
+
+    def _score_anchor(a: NormBox) -> float:
+        hits = len({i for i, b in cands if _near(a, b, 0.06)})
+        edge_dist_x = min(a[0], 1.0 - a[0])
+        edge_dist_y = min(a[1], 1.0 - a[1])
+        corner_bonus = 1.45 if _is_true_corner(a) else 0.75
+        proximity = max(0.2, 1.0 - 0.5 * (edge_dist_x + edge_dist_y))
+        return hits * corner_bonus * proximity
+
+    # Evaluate true corner candidates first whenever enough exist
+    true_corner_cands = [item for item in cands if _is_true_corner(item[1])]
+    pool = true_corner_cands if len({i for i, _b in true_corner_cands}) >= max(3, int(len(samples) * 0.25)) else cands
+
+    anchor = max((b for _i, b in pool), key=_score_anchor)
     spot: dict[int, NormBox] = {}
     for i, b in cands:
         if _near(anchor, b, 0.08) and i not in spot:

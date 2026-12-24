@@ -80,3 +80,16 @@ def test_end_to_end_render_and_thumbnail(tmp_path: Path):
     img = cv2.imread(str(out_thumb))
     assert img is not None
     assert img.shape[1] == 1080 and img.shape[0] == 1920
+
+
+def test_corner_webcam_beats_mid_height_game_character():
+    # Cutscene character sits at mid-right (0.78, 0.40) in EVERY frame;
+    # real streamer webcam sits in the bottom-right corner (0.80, 0.84).
+    samples = [
+        (t * 0.33, [(0.78, 0.40, 0.11, 0.18), (0.80, 0.84, 0.08, 0.12)])
+        for t in range(12)
+    ]
+    cam = reframing.estimate_corner_webcam(samples, 1920, 1080)
+    assert cam is not None
+    assert cam.x + cam.w / 2 > 960
+    assert cam.y + cam.h / 2 > 540  # MUST select bottom-right webcam, NOT mid-height character
