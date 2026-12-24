@@ -361,18 +361,35 @@ def pad_clip_bounds(
     duration: float,
     range_start: Optional[float] = None,
     range_end: Optional[float] = None,
+    min_len: Optional[float] = None,
+    max_len: Optional[float] = None,
 ) -> tuple[float, float]:
-    """Pad clip start/end subtly so opening words and trailing reactions land naturally."""
-    start = max(0.0, clip_start - 0.15)
+    """Pad clip start/end subtly so opening words and trailing reactions land naturally,
+    and enforce [min_len, max_len] when enough video duration is available."""
+    lo_bound = max(0.0, float(range_start)) if range_start is not None else 0.0
+    hi_bound = float(duration) if duration > 0 else max(clip_end, 0.0)
+    if range_end is not None:
+        hi_bound = min(hi_bound, float(range_end)) if hi_bound > 0 else float(range_end)
+
+    start = max(lo_bound, clip_start - 0.15)
     nxt = next((w.start for w in words if w.start >= clip_end - 0.05), None)
     tail = 1.5 if nxt is None else max(0.3, min(1.5, nxt - clip_end - 0.1))
-    end = clip_end + tail
-    if duration > 0:
-        end = min(end, duration)
-    if range_start is not None:
-        start = max(start, range_start)
-    if range_end is not None:
-        end = min(end, range_end)
+    end = min(hi_bound, clip_end + tail) if hi_bound > 0 else (clip_end + tail)
+
+    if min_len is not None and (end - start) < float(min_len):
+        need = float(min_len) - (end - start)
+        if hi_bound > end:
+            add_end = min(need, hi_bound - end)
+            end += add_end
+            need -= add_end
+        if need > 0 and start > lo_bound:
+            start = max(lo_bound, start - need)
+
+    if max_len is not None and (end - start) > float(max_len):
+        end = start + float(max_len)
+        if hi_bound > 0 and end > hi_bound:
+            end = hi_bound
+
     if end <= start:
         return round(clip_start, 3), round(clip_end, 3)
     return round(start, 3), round(end, 3)
@@ -563,6 +580,8 @@ def _execute_job(
                 media.duration,
                 opts.get("start_time"),
                 opts.get("end_time"),
+                min_len=opts.get("min_len"),
+                max_len=opts.get("max_len"),
             )
             clip_file = jdir / f"clip_{idx + 1:02d}.mp4"
             info = reframing.render_clip(

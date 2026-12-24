@@ -164,3 +164,20 @@ def test_clear_api_key_aliases(monkeypatch, tmp_path):
     assert "GOOGLE_API_KEY" not in os.environ
     assert "ANTHROPIC_API_KEY" not in os.environ
     assert "ANTHROPIC_AUTH_TOKEN" not in os.environ
+
+
+def test_pad_clip_bounds_enforces_min_and_max_len():
+    from cliphell.api import pad_clip_bounds
+
+    # Short 24s pick with 45-60s range extends cleanly to >=45s
+    s, e = pad_clip_bounds(100.0, 124.0, [], 500.0, min_len=45.0, max_len=60.0)
+    assert 45.0 <= (e - s) <= 60.0
+
+    # Near end of video extends backward so duration still reaches 45s
+    s2, e2 = pad_clip_bounds(170.0, 195.0, [], 200.0, min_len=45.0, max_len=60.0)
+    assert e2 <= 200.0 and (e2 - s2) >= 45.0
+
+    # Over-long pick is capped at max_len
+    s3, e3 = pad_clip_bounds(10.0, 80.0, [], 500.0, min_len=45.0, max_len=60.0)
+    assert (e3 - s3) <= 60.0
+
