@@ -178,43 +178,31 @@ def estimate_corner_webcam(
     src_w: int,
     src_h: int,
 ) -> Optional[PixelRect]:
-    """Identify a persistent corner streamer webcam box from stationary corner faces."""
-    stable_face = estimate_corner_face_box(samples)
-    corner_faces: list[NormBox] = []
-    for _t, boxes in samples:
-        for bx in boxes:
-            cx, cy, bw, _bh = bx
-            in_edge_x = cx < 0.36 or cx > 0.64
-            in_edge_y = cy < 0.38 or cy > 0.62
-            if in_edge_x and in_edge_y and bw <= 0.22:
-                corner_faces.append(bx)
+    """Identify a persistent corner streamer webcam box strictly from a stationary off-center face.
 
-    if stable_face is None and len(corner_faces) < max(2, int(len(samples) * 0.2)):
+    Fails closed (returns None) whenever no stationary face passes stability checks,
+    preventing false-positive splits on talking-head or moving gameplay scenes.
+    """
+    stable_face = estimate_corner_face_box(samples)
+    if stable_face is None:
         return None
 
-    anchor = stable_face or (
-        float(statistics.median(b[0] for b in corner_faces)),
-        float(statistics.median(b[1] for b in corner_faces)),
-        float(statistics.median(b[2] for b in corner_faces)),
-        float(statistics.median(b[3] for b in corner_faces)),
-    )
+    anchor = stable_face
     on_right = anchor[0] >= 0.5
     on_bottom = anchor[1] >= 0.5
-    quad_faces = [
-        b for b in corner_faces
-        if (b[0] >= 0.5) == on_right and (b[1] >= 0.5) == on_bottom
+    near_faces = [
+        bx
+        for _t, boxes in samples
+        for bx in boxes
+        if bx[2] <= 0.22
+        and abs(bx[0] - anchor[0]) <= 0.14
+        and abs(bx[1] - anchor[1]) <= 0.14
     ] or [anchor]
 
-    # When a stationary face anchor is found, reject wildly moving corner outliers (>0.16 away)
-    if stable_face is not None:
-        near_faces = [b for b in quad_faces if abs(b[0] - stable_face[0]) <= 0.22 and abs(b[1] - stable_face[1]) <= 0.16]
-        if near_faces:
-            quad_faces = near_faces
-
-    med_w = statistics.median(b[2] for b in quad_faces)
+    med_w = statistics.median(b[2] for b in near_faces)
     med_y = anchor[1]
-    min_cx = min(b[0] - b[2] for b in quad_faces)
-    max_cx = max(b[0] + b[2] for b in quad_faces)
+    min_cx = min(b[0] - b[2] for b in near_faces)
+    max_cx = max(b[0] + b[2] for b in near_faces)
     span_w = max(0.24, min(0.42, max((max_cx - min_cx) + med_w * 1.4, med_w * 3.1)))
 
     cam_w = int(round(span_w * src_w))
@@ -277,21 +265,28 @@ def track_speaker_center_x(
     samples: Sequence[tuple[float, Sequence[NormBox]]],
     sticky: bool = False,
 ) -> float:
-    """Compute smoothed horizontal speaker anchor (0..1), ignoring wide-shot faces (<7%)."""
+    """Compute smoothed horizontal speaker anchor (0..1), ignoring wide-shot faces (<7%).
+
+    Conservative sticky logic matches Vancroft: only switches away from the tracked
+    face when another face is >= 1.5x larger in area.
+    """
     anchors: list[float] = []
     prev_x: Optional[float] = None
-    prev_w: float = 0.0
+    prev_area: float = 0.0
     for _t, boxes in samples:
         close = [b for b in boxes if b[2] >= 0.07]
         if not close:
             continue
+        biggest = max(close, key=lambda b: b[2] * b[3])
+        chosen = biggest
         if sticky and prev_x is not None:
-            same = min(close, key=lambda b: abs(b[0] - prev_x))
-            biggest = max(close, key=lambda b: b[2])
-            chosen = biggest if biggest[2] > max(same[2], prev_w) * 1.25 else same
-        else:
-            chosen = max(close, key=lambda b: b[2])
-        prev_x, prev_w = chosen[0], chosen[2]
+            same = [b for b in close if abs(b[0] - prev_x) <= 0.10]
+            if same:
+                cur = max(same, key=lambda b: b[2] * b[3])
+                if (biggest[2] * biggest[3]) < 1.5 * (cur[2] * cur[3]):
+                    chosen = cur
+        prev_x = chosen[0]
+        prev_area = chosen[2] * chosen[3]
         anchors.append(chosen[0])
     if not anchors:
         return 0.5
@@ -305,52 +300,52 @@ def build_camera_path(
     sticky: bool = False,
     max_keyframes: int = 12,
 ) -> Optional[list[tuple[float, float]]]:
-    """Produce smoothed (time_sec, center_x) panning keyframes, or None if speaker is steady."""
+    """Produce smoothed (time_sec, center_x) panning keyframes, or None if faces are rare/steady."""
     raw: list[tuple[float, float]] = []
     prev_x: Optional[float] = None
-    prev_w: float = 0.0
     for t, boxes in samples:
         close = [b for b in boxes if b[2] >= 0.07]
         if not close:
             continue
+        biggest = max(close, key=lambda b: b[2] * b[3])
+        chosen = biggest
         if sticky and prev_x is not None:
-            same = min(close, key=lambda b: abs(b[0] - prev_x))
-            biggest = max(close, key=lambda b: b[2])
-            chosen = biggest if biggest[2] > max(same[2], prev_w) * 1.25 else same
-        else:
-            chosen = max(close, key=lambda b: b[2])
-        prev_x, prev_w = chosen[0], chosen[2]
+            same = [b for b in close if abs(b[0] - prev_x) <= 0.10]
+            if same:
+                cur = max(same, key=lambda b: b[2] * b[3])
+                if (biggest[2] * biggest[3]) < 1.5 * (cur[2] * cur[3]):
+                    chosen = cur
+        prev_x = chosen[0]
         raw.append((round(float(t), 3), max(0.0, min(1.0, float(chosen[0])))))
 
     if len(raw) < 2:
         return None
 
-    xs = [x for _t, x in raw]
-    if (max(xs) - min(xs)) < deadzone:
+    # Only move when the face has clearly left the deadzone for 3 consecutive samples (~1s)
+    cam = statistics.median(x for _t, x in raw[: max(2, len(raw) // 10)])
+    keys: list[tuple[float, float]] = [(0.0, float(cam))]
+    pending: list[float] = []
+    for t, x in raw:
+        if abs(x - cam) > deadzone:
+            pending.append(x)
+            if len(pending) >= 3:
+                cam = statistics.median(pending)
+                keys.append((max(0.0, round(t - 0.6, 3)), float(cam)))
+                pending = []
+        else:
+            pending = []
+
+    if len(keys) < 2:
         return None
 
-    # Deadzone filter so small head bobbing stays rock steady
-    filtered: list[tuple[float, float]] = [raw[0]]
-    for t, x in raw[1:]:
-        last_t, last_x = filtered[-1]
-        if abs(x - last_x) >= deadzone and (t - last_t) >= 0.35:
-            filtered.append((t, x))
-    if filtered[-1][0] != raw[-1][0]:
-        filtered.append(raw[-1])
+    if len(keys) > max_keyframes:
+        step = (len(keys) - 1) / (max_keyframes - 1)
+        keys = [keys[round(i * step)] for i in range(max_keyframes)]
 
-    if len(filtered) < 2:
-        return None
-
-    # Cap keyframe count to keep ffmpeg crop expressions concise and fast
-    if len(filtered) > max_keyframes:
-        step = (len(filtered) - 1) / (max_keyframes - 1)
-        filtered = [filtered[round(i * step)] for i in range(max_keyframes)]
-
-    # Verify net pan still exceeds deadzone after stabilization
-    fxs = [x for _t, x in filtered]
+    fxs = [x for _t, x in keys]
     if (max(fxs) - min(fxs)) < deadzone:
         return None
-    return filtered
+    return keys
 
 
 def crop_x_expression(
@@ -438,95 +433,117 @@ def detect_pip_rectangle(
     src_w: int,
     src_h: int,
     cam_hint: Optional[PixelRect] = None,
+    face_box: Optional[NormBox] = None,
 ) -> Optional[PixelRect]:
-    """Refine or detect a rectangular corner PiP webcam overlay via persistent Canny edges."""
-    duration = max(0.5, end - start)
-    cap = cv2.VideoCapture(str(video_path.resolve()))
-    fw, fh = 640, max(2, int(round(640 * src_h / max(1, src_w))))
-    edge_acc = np.zeros((fh, fw), dtype=np.float32)
-    frames_used = 0
+    """Detect the persistent rectangular corner PiP overlay around a known face using edge-jump analysis.
+
+    Replaces noisy Canny edge accumulation with a median temporal frame via a single ffmpeg pipe
+    and sharp horizontal/vertical step-edge coverage checks (>4.0 luma jump, >=55% border coverage).
+    """
+    if not video_path.is_file():
+        return cam_hint
+    if face_box is not None:
+        fx, fy, _fw, _fh = face_box
+    elif cam_hint is not None:
+        fx = (cam_hint.x + cam_hint.w / 2.0) / max(1, src_w)
+        fy = (cam_hint.y + cam_hint.h / 2.0) / max(1, src_h)
+    else:
+        return cam_hint
+
+    w_px, h_px = 480, 270
+    span = max(2.0, min(15.0, end - start))
+    proc = cancel.track_popen(
+        [
+            "ffmpeg", "-loglevel", "error",
+            "-ss", f"{start:.3f}",
+            "-t", f"{span:.3f}",
+            "-i", str(video_path.resolve()),
+            "-an", "-vf", f"fps=1,scale={w_px}:{h_px}",
+            "-f", "rawvideo", "-pix_fmt", "gray", "-",
+        ],
+        stdout=subprocess.PIPE,
+        stderr=subprocess.DEVNULL,
+    )
+    frames: list[np.ndarray] = []
+    fb = w_px * h_px
     try:
-        for i in range(6):
-            ts = start + duration * (i + 0.5) / 6.0
-            cap.set(cv2.CAP_PROP_POS_MSEC, ts * 1000.0)
-            ok, bgr = cap.read()
-            if not ok or bgr is None:
-                continue
-            small = cv2.resize(bgr, (fw, fh), interpolation=cv2.INTER_AREA)
-            gray = cv2.cvtColor(small, cv2.COLOR_BGR2GRAY)
-            edges = cv2.Canny(gray, 55, 150)
-            edge_acc += (edges > 0).astype(np.float32)
-            frames_used += 1
+        assert proc.stdout is not None
+        while len(frames) < 15:
+            cancel.raise_if_cancelled()
+            buf = proc.stdout.read(fb)
+            if len(buf) < fb:
+                break
+            frames.append(np.frombuffer(buf, dtype=np.uint8).reshape(h_px, w_px))
     finally:
-        cap.release()
-
-    if frames_used < 3:
+        cancel.untrack_popen(proc)
+        if proc.stdout:
+            proc.stdout.close()
+        proc.wait()
+    cancel.raise_if_cancelled()
+    if len(frames) < 3:
         return cam_hint
 
-    # Pixels that remain edges across >= 60% of sampled frames belong to static UI/PiP borders
-    persist = (edge_acc / frames_used) >= 0.60
-    row_score = persist.mean(axis=1)
-    col_score = persist.mean(axis=0)
+    med = np.median(np.stack(frames, axis=0), axis=0)
+    right, bottom = fx >= 0.5, fy >= 0.5
+    fx_px = min(max(4, int(fx * w_px)), w_px - 5)
+    fy_px = min(max(4, int(fy * h_px)), h_px - 5)
 
-    def _find_edge(arr: np.ndarray, lo: int, hi: int, thresh: float = 0.22) -> Optional[int]:
-        lo = max(0, lo)
-        hi = min(len(arr), hi)
-        if hi <= lo:
-            return None
-        seg = arr[lo:hi]
-        best = int(np.argmax(seg))
-        return lo + best if float(seg[best]) >= thresh else None
-
-    if cam_hint is not None:
-        on_right = (cam_hint.x + cam_hint.w / 2) >= (src_w / 2)
-        on_bottom = (cam_hint.y + cam_hint.h / 2) >= (src_h / 2)
-    else:
-        # Check bottom-right vs bottom-left quadrants for a crisp PiP corner box
-        br = float(persist[int(fh * 0.52) :, int(fw * 0.52) :].mean())
-        bl = float(persist[int(fh * 0.52) :, : int(fw * 0.48)].mean())
-        if max(br, bl) < 0.008:
-            return None
-        on_right = br >= bl
-        on_bottom = True
-
-    sx, sy = src_w / fw, src_h / fh
-    if on_right:
-        vx = _find_edge(col_score, int(fw * 0.52), int(fw * 0.85))
-        x_px = int(round(vx * sx)) if vx is not None else (cam_hint.x if cam_hint else int(src_w * 0.72))
-        w_px = src_w - x_px
-    else:
-        vx = _find_edge(col_score, int(fw * 0.15), int(fw * 0.48))
-        x_px = 0
-        w_px = int(round(vx * sx)) if vx is not None else (cam_hint.w if cam_hint else int(src_w * 0.28))
-
-    if on_bottom:
-        hy = _find_edge(row_score, int(fh * 0.48), int(fh * 0.85))
-        y_px = int(round(hy * sy)) if hy is not None else (cam_hint.y if cam_hint else int(src_h * 0.68))
-        h_px = src_h - y_px
-    else:
-        hy = _find_edge(row_score, int(fh * 0.15), int(fh * 0.52))
-        y_px = 0
-        h_px = int(round(hy * sy)) if hy is not None else (cam_hint.h if cam_hint else int(src_h * 0.32))
-
-    # Reject implausible overlays
-    if not (0.16 * src_w <= w_px <= 0.46 * src_w) or not (0.16 * src_h <= h_px <= 0.48 * src_h):
+    y_lo, y_hi = (int(0.42 * h_px), fy_px - 4) if bottom else (fy_px + 4, int(0.58 * h_px))
+    x_lo, x_hi = (int(0.48 * w_px), fx_px - 4) if right else (fx_px + 4, int(0.52 * w_px))
+    if y_hi - y_lo < 6 or x_hi - x_lo < 6:
         return cam_hint
-    # Require persistent edge coverage on both the vertical and horizontal borders.
-    # This prevents animated scenes or ordinary hard cuts from being mistaken
-    # for a real, stationary corner webcam overlay.
-    edge_x = max(0, min(fw - 1, int(round(x_px / sx)))) if on_right else max(0, min(fw - 1, int(round((x_px + w_px) / sx))))
-    edge_y = max(0, min(fh - 1, int(round(y_px / sy)))) if on_bottom else max(0, min(fh - 1, int(round((y_px + h_px) / sy))))
-    y_lo, y_hi = (edge_y, fh) if on_bottom else (0, edge_y)
-    x_lo, x_hi = (edge_x, fw) if on_right else (0, edge_x)
-    y_lo = max(0, min(fh - 1, y_lo))
-    y_hi = max(y_lo + 1, min(fh, y_hi))
-    x_lo = max(0, min(fw - 1, x_lo))
-    x_hi = max(x_lo + 1, min(fw, x_hi))
-    vertical_coverage = float(persist[y_lo:y_hi, edge_x].mean())
-    horizontal_coverage = float(persist[edge_y, x_lo:x_hi].mean())
-    if vertical_coverage < 0.22 or horizontal_coverage < 0.22:
+
+    col_a, col_b = (fx_px, w_px - 2) if right else (2, fx_px)
+    h_init = np.abs(med[y_lo:y_hi, col_a:col_b] - med[y_lo - 1 : y_hi - 1, col_a:col_b]).mean(axis=1)
+    est_y = int(np.argmax(h_init)) + y_lo
+
+    row_a, row_b = (est_y + 2, h_px - 2) if bottom else (2, est_y - 2)
+    if row_b - row_a < 10:
         return cam_hint
-    return PixelRect(x_px, y_px, w_px, h_px).clamped(src_w, src_h)
+    v_jump = (np.abs(med[row_a:row_b, x_lo:x_hi] - med[row_a:row_b, x_lo - 1 : x_hi - 1]) > 4.0).mean(axis=0)
+    best_x = int(np.argmax(v_jump)) + x_lo
+    v_cov = float(v_jump.max())
+
+    col_a2, col_b2 = (best_x + 2, w_px - 2) if right else (2, best_x - 2)
+    if col_b2 - col_a2 < 10:
+        return cam_hint
+    h_jump = (np.abs(med[y_lo:y_hi, col_a2:col_b2] - med[y_lo - 1 : y_hi - 1, col_a2:col_b2]) > 4.0).mean(axis=1)
+    best_y = int(np.argmax(h_jump)) + y_lo
+    h_cov = float(h_jump.max())
+
+    if v_cov < 0.55 or h_cov < 0.55:
+        return cam_hint
+
+    rx0, rx1 = (best_x / w_px, 1.0) if right else (0.0, best_x / w_px)
+    ry0, ry1 = (best_y / h_px, 1.0) if bottom else (0.0, best_y / h_px)
+    if not (0.15 <= rx1 - rx0 <= 0.50 and 0.15 <= ry1 - ry0 <= 0.50):
+        return cam_hint
+    if not (rx0 <= fx <= rx1 and ry0 <= fy <= ry1):
+        return cam_hint
+
+    x_px = int(round(rx0 * src_w))
+    y_px = int(round(ry0 * src_h))
+    w_out = int(round((rx1 - rx0) * src_w))
+    h_out = int(round((ry1 - ry0) * src_h))
+    return PixelRect(x_px, y_px, w_out, h_out).clamped(src_w, src_h)
+
+
+def split_would_overlap_cam(
+    src_w: int,
+    src_h: int,
+    out_w: int,
+    game_h: int,
+    cam_rect: PixelRect,
+    cam_face: Optional[NormBox] = None,
+) -> bool:
+    """True when the gameplay crop cannot exclude the detected webcam/face (would show double face)."""
+    g_crop = centered_gameplay_crop(src_w, src_h, out_w, game_h, cam_rect, pad=4)
+    if cam_face is not None:
+        fx0 = (cam_face[0] - cam_face[2] / 2.0) * src_w
+        fx1 = (cam_face[0] + cam_face[2] / 2.0) * src_w
+        if g_crop.x < fx1 and (g_crop.x + g_crop.w) > fx0:
+            return True
+    return g_crop.x < (cam_rect.x + cam_rect.w) and (g_crop.x + g_crop.w) > cam_rect.x
 
 
 def detect_podcast_boxes(
@@ -607,11 +624,15 @@ def resolve_layout(
 
     if key == "auto":
         if cam is not None and out_h > out_w:
-            return "split_70_30", cam
+            game_h = (int(round(out_h * 0.70)) // 2) * 2
+            if not split_would_overlap_cam(src_w, src_h, out_w, game_h, cam, estimate_corner_face_box(samples)):
+                return "split_70_30", cam
         if detect_podcast_speakers(samples) is not None and out_h > out_w:
             return "podcast", cam
-        has_speaker = any(b[2] >= 0.07 for _t, boxes in samples for b in boxes)
-        return ("fill" if has_speaker else "fit"), cam
+        close_frames = sum(1 for _t, boxes in samples if any(b[2] >= 0.07 for b in boxes))
+        min_needed = max(3, int(len(samples) * 0.5)) if len(samples) >= 3 else max(1, len(samples))
+        has_steady_speaker = bool(samples) and close_frames >= min_needed
+        return ("fill" if has_steady_speaker else "fit"), cam
 
     if key not in SUPPORTED_LAYOUTS:
         return "fit", cam
@@ -774,11 +795,11 @@ def build_filter_graph(
 
     if ass_path is not None:
         if not ass_path.is_absolute() and len(ass_path.parts) == 1:
-            esc_ass = ass_path.name
+            stages.append(f"[vcomp]ass={ass_path.name}:fontsdir=fonts[vout]")
         else:
             esc_ass = _escape_filter_path(ass_path)
-        esc_fonts = captions.fonts_dir_escaped()
-        stages.append(f"[vcomp]ass='{esc_ass}':fontsdir='{esc_fonts}'[vout]")
+            esc_fonts = captions.fonts_dir_escaped()
+            stages.append(f"[vcomp]ass='{esc_ass}':fontsdir='{esc_fonts}'[vout]")
     else:
         stages.append("[vcomp]null[vout]")
 
@@ -826,11 +847,34 @@ def render_clip(
 
     is_split = resolved_layout in ("split_50_50", "split_70_30", "split_30_70", "split_40_60", "cam_top_30_70", "cam_top_50_50")
     if is_split:
-        refined = detect_pip_rectangle(video_path, start, end, src_w, src_h, cam_hint=cam_rect)
-        if refined is not None:
-            cam_rect = refined
+        if cam_rect is not None:
+            refined = detect_pip_rectangle(
+                video_path, start, end, src_w, src_h, cam_hint=cam_rect, face_box=cam_face
+            )
+            if refined is not None:
+                cam_rect = refined
+            game_frac = {
+                "split_50_50": 0.50,
+                "split_70_30": 0.70,
+                "split_30_70": 0.70,
+                "split_40_60": 0.60,
+                "cam_top_30_70": 0.70,
+                "cam_top_50_50": 0.50,
+            }[resolved_layout]
+            game_h = (int(round(out_h * game_frac)) // 2) * 2
+            if split_would_overlap_cam(src_w, src_h, out_w, game_h, cam_rect, cam_face):
+                # Fail closed instead of rendering double faces or overlapping panels
+                close_frames = sum(1 for _t, boxes in samples if any(b[2] >= 0.07 for b in boxes))
+                resolved_layout = "fill" if close_frames >= max(3, int(len(samples) * 0.5)) else "fit"
+                cam_rect, cam_face, is_split = None, None, False
+        else:
+            # Fail closed when no stationary corner webcam was found
+            close_frames = sum(1 for _t, boxes in samples if any(b[2] >= 0.07 for b in boxes))
+            resolved_layout = "fill" if close_frames >= max(3, int(len(samples) * 0.5)) else "fit"
+            cam_face, is_split = None, False
+
         # If two streamers sit side-by-side inside the webcam box, keep the full box instead of zooming onto one face
-        if cam_rect is not None and cam_face is not None:
+        if is_split and cam_rect is not None and cam_face is not None:
             dual_frames = 0
             for _t, boxes in samples:
                 in_cam = [
@@ -885,7 +929,12 @@ def render_clip(
     )
 
     ass_path: Optional[Path] = None
+    local_fonts_dir: Optional[Path] = None
+    created_fonts_dir = False
     if caption_words or hook_text.strip():
+        import shutil
+        from . import config
+
         ass_path = out_path.with_suffix(".ass")
         script = captions.build_ass_script(
             caption_words,
@@ -899,6 +948,21 @@ def render_clip(
             hook_top=hook_top,
         )
         captions.write_ass_file(script, ass_path)
+
+        # Stage bundled fonts next to the .ass file so ffmpeg uses bare `fontsdir=fonts`
+        # (never breaks on Windows drive colons or apostrophes in usernames).
+        local_fonts_dir = out_path.parent / "fonts"
+        if not local_fonts_dir.exists():
+            local_fonts_dir.mkdir(parents=True, exist_ok=True)
+            created_fonts_dir = True
+        style_meta = captions.CAPTION_STYLES.get(style, captions.CAPTION_STYLES["yellow"])
+        font_file = style_meta.get("font_file")
+        if font_file:
+            src_font = config.FONTS_DIR / str(font_file)
+            if src_font.is_file():
+                dst_font = local_fonts_dir / str(font_file)
+                if not dst_font.exists():
+                    shutil.copyfile(src_font, dst_font)
 
     fg, uses_trim = build_filter_graph(
         resolved_layout,
@@ -963,6 +1027,10 @@ def render_clip(
                 ass_path.unlink(missing_ok=True)
             except OSError:
                 pass
+        if created_fonts_dir and local_fonts_dir is not None:
+            import shutil
+
+            shutil.rmtree(local_fonts_dir, ignore_errors=True)
 
     actual_len = sum(e - s for s, e in keep_ranges) if keep_ranges else max(0.0, end - start)
     return {

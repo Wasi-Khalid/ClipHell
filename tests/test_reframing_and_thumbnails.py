@@ -93,3 +93,35 @@ def test_corner_webcam_beats_mid_height_game_character():
     assert cam is not None
     assert cam.x + cam.w / 2 > 960
     assert cam.y + cam.h / 2 > 540  # MUST select bottom-right webcam, NOT mid-height character
+
+
+def test_corner_webcam_fails_closed_on_moving_faces():
+    # Randomly moving faces near the corner must NOT trigger a fake webcam box
+    moving = [
+        (0.0, [(0.12, 0.18, 0.10, 0.16)]),
+        (0.33, [(0.25, 0.30, 0.10, 0.16)]),
+        (0.66, [(0.15, 0.78, 0.10, 0.16)]),
+        (1.0, [(0.82, 0.22, 0.10, 0.16)]),
+        (1.33, [(0.78, 0.80, 0.10, 0.16)]),
+    ]
+    assert reframing.estimate_corner_webcam(moving, 1920, 1080) is None
+    # Auto layout must NOT force a split when webcam detection fails closed
+    resolved, cam = reframing.resolve_layout("auto", moving, 1920, 1080, 1080, 1920)
+    assert cam is None
+    assert resolved == "fill"
+
+
+def test_split_overlap_detection_and_bare_ass_filter():
+    # Huge webcam box covering right >58% overlaps a 1080x1344 crop (868px wide) on a 1920x1080 source
+    huge_cam = PixelRect(x=750, y=540, w=1170, h=540)
+    assert reframing.split_would_overlap_cam(1920, 1080, 1080, 1344, huge_cam) is True
+
+    # Small corner webcam does not overlap centered gameplay
+    small_cam = PixelRect(x=1420, y=780, w=500, h=300)
+    assert reframing.split_would_overlap_cam(1920, 1080, 1080, 1344, small_cam) is False
+
+    # Bare ASS filename uses relative fontsdir=fonts (Windows-safe)
+    fg, _ = reframing.build_filter_graph(
+        "fit", 1920, 1080, 1080, 1920, cam_rect=None, speaker_x=0.5, ass_path=Path("clip_01.ass")
+    )
+    assert "ass=clip_01.ass:fontsdir=fonts" in fg
