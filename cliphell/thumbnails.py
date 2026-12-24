@@ -269,27 +269,50 @@ def render_thumbnail(
         "vignette=angle=PI/5",
     ]
     ass_path: Optional[Path] = None
+    local_fonts_dir: Optional[Path] = None
+    created_fonts_dir = False
     if headline.strip():
+        import shutil
+        from . import config
+
         filters.append(_feathered_scrim_filter(position, out_w, out_h))
         ass_path = out_path.with_suffix(".thumb.ass")
         captions.write_ass_file(build_thumbnail_ass(headline, style, position, size=(out_w, out_h)), ass_path)
-        esc_ass = str(ass_path.resolve()).replace("\\", "/").replace(":", "\\:").replace("'", "\\'")
-        esc_fonts = captions.fonts_dir_escaped()
-        filters.append(f"ass='{esc_ass}':fontsdir='{esc_fonts}'")
+
+        local_fonts_dir = out_path.parent / "fonts"
+        if not local_fonts_dir.exists():
+            local_fonts_dir.mkdir(parents=True, exist_ok=True)
+            created_fonts_dir = True
+        st = THUMB_STYLES.get(style, THUMB_STYLES["bold_yellow"])
+        font_file = st.get("font_file")
+        if font_file:
+            src_font = config.FONTS_DIR / str(font_file)
+            if src_font.is_file():
+                dst_font = local_fonts_dir / str(font_file)
+                if not dst_font.exists():
+                    shutil.copyfile(src_font, dst_font)
+        filters.append(f"ass={ass_path.name}:fontsdir=fonts")
 
     try:
-        proc = cancel.run_managed([
-            "ffmpeg", "-y", "-hide_banner", "-loglevel", "error",
-            "-ss", f"{chosen_t:.3f}",
-            "-i", str(video_path),
-            "-frames:v", "1",
-            "-vf", ",".join(filters),
-            "-q:v", "2",
-            str(out_path),
-        ])
+        proc = cancel.run_managed(
+            [
+                "ffmpeg", "-y", "-hide_banner", "-loglevel", "error",
+                "-ss", f"{chosen_t:.3f}",
+                "-i", str(video_path),
+                "-frames:v", "1",
+                "-vf", ",".join(filters),
+                "-q:v", "2",
+                out_path.name,
+            ],
+            cwd=str(out_path.parent),
+        )
     finally:
         if ass_path is not None:
             ass_path.unlink(missing_ok=True)
+        if created_fonts_dir and local_fonts_dir is not None:
+            import shutil
+
+            shutil.rmtree(local_fonts_dir, ignore_errors=True)
     if proc.returncode != 0:
         raise RuntimeError(f"Thumbnail render failed: {(proc.stderr or '').strip()}")
     return out_path

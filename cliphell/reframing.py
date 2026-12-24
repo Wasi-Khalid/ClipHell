@@ -794,12 +794,9 @@ def build_filter_graph(
             )
 
     if ass_path is not None:
-        if not ass_path.is_absolute() and len(ass_path.parts) == 1:
-            stages.append(f"[vcomp]ass={ass_path.name}:fontsdir=fonts[vout]")
-        else:
-            esc_ass = _escape_filter_path(ass_path)
-            esc_fonts = captions.fonts_dir_escaped()
-            stages.append(f"[vcomp]ass='{esc_ass}':fontsdir='{esc_fonts}'[vout]")
+        if ass_path.is_absolute() or len(ass_path.parts) != 1:
+            raise ValueError(f"ASS subtitle path must be a bare filename relative to cwd, got: {ass_path}")
+        stages.append(f"[vcomp]ass={ass_path.name}:fontsdir=fonts[vout]")
     else:
         stages.append("[vcomp]null[vout]")
 
@@ -1019,7 +1016,7 @@ def render_clip(
         "-pix_fmt", "yuv420p",
         "-c:a", "aac", "-b:a", "192k",
         "-movflags", "+faststart",
-        str(out_path),
+        out_path.name,
     ]
     try:
         proc = cancel.run_managed(cmd, cwd=str(out_path.parent))

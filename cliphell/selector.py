@@ -81,11 +81,22 @@ def _score_window_text(text: str, duration: float, min_len: float, max_len: floa
         return 0
     word_rate = len(tokens) / max(1.0, duration)
     energy_hits = sum(1 for t in tokens if t in _ENERGY_WORDS)
+    opener_hits = sum(1 for t in tokens[:10] if t in _ENERGY_WORDS)
+    opener_bonus = min(14, opener_hits * 6)
+    if tokens[0] in {"and", "because", "which", "or", "then", "so"}:
+        opener_bonus -= 8
     digits = sum(1 for ch in text if ch.isdigit())
     punct = text.count("!") + text.count("?")
     target_mid = (min_len + max_len) / 2.0
     len_penalty = abs(duration - target_mid) / max(1.0, target_mid)
-    raw = 50 + min(20, energy_hits * 5) + min(12, punct * 4) + min(8, digits * 2) + min(10, int(word_rate * 2.5))
+    raw = (
+        48
+        + opener_bonus
+        + min(18, energy_hits * 4)
+        + min(12, punct * 4)
+        + min(8, digits * 2)
+        + min(10, int(word_rate * 2.5))
+    )
     return max(10, min(99, int(round(raw - len_penalty * 15))))
 
 

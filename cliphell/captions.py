@@ -252,7 +252,12 @@ def build_ass_script(
 
     events: list[str] = []
     if hook_text.strip():
-        clean_hook = _escape_ass(hook_text.strip().upper())
+        raw_hook = hook_text.strip()
+        if hook_top is not None:
+            hook_words = raw_hook.split()
+            if len(hook_words) > 4:
+                raw_hook = " ".join(hook_words[:4]).rstrip(",;:-–—")
+        clean_hook = _escape_ass(raw_hook.upper())
         events.append(
             f"Dialogue: 2,0:00:00.00,0:00:03.50,Hook,,0,0,0,,"
             f"{{\\an8\\pos({x_px},{hook_y})\\fad(120,250)}}{clean_hook}"
