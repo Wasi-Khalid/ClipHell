@@ -88,3 +88,44 @@ def test_ai_partial_picks_backfill_to_requested_count(monkeypatch):
     ordered = sorted(picks, key=lambda c: c.start)
     for a, b in zip(ordered, ordered[1:]):
         assert a.end <= b.start
+
+
+def test_gemini_and_claude_api_requests_include_system_prompt_and_schema(monkeypatch):
+    from cliphell import config
+
+    captured = []
+
+    class _FakeResp:
+        def __init__(self, payload):
+            self._payload = payload
+
+        def raise_for_status(self):
+            return None
+
+        def json(self):
+            return self._payload
+
+    def _fake_post(url, headers=None, json=None, timeout=None, **kw):
+        captured.append((url, headers or {}, json or {}))
+        if "generativelanguage.googleapis.com" in url:
+            return _FakeResp({"candidates": [{"content": {"parts": [{"text": '{"clips":[{"start_line":0,"end_line":2,"title":"T","hook":"H","score":85,"reason":"R","description":"D","hashtags":["shorts"]}]}'}]}}]})
+        return _FakeResp({"stop_reason": "end_turn", "content": [{"type": "text", "text": '{"clips":[{"start_line":0,"end_line":2,"title":"T","hook":"H","score":85,"reason":"R","description":"D","hashtags":["shorts"]}]}'}]})
+
+    monkeypatch.setattr(selector.requests, "post", _fake_post)
+    monkeypatch.setenv("GEMINI_API_KEY", "test-gem-key")
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "test-claude-key")
+    settings = config.load_runtime_settings()
+
+    g = selector._call_gemini("pick clips", settings)
+    c = selector._call_claude("pick clips", settings)
+    assert len(g["clips"]) == 1 and len(c["clips"]) == 1
+
+    g_url, g_hdr, g_body = captured[0]
+    assert g_hdr["x-goog-api-key"] == "test-gem-key"
+    assert "systemInstruction" in g_body
+    assert g_body["generationConfig"]["responseSchema"] == selector._PICKS_SCHEMA
+
+    c_url, c_hdr, c_body = captured[1]
+    assert c_hdr["x-api-key"] == "test-claude-key"
+    assert c_body["system"] == selector._EDITOR_SYSTEM
+    assert c_body["max_tokens"] == 4096

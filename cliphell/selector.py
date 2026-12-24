@@ -484,39 +484,71 @@ def _call_ollama_chunked(
 
 def _call_gemini(prompt: str, settings: config.RuntimeSettings) -> dict:
     api_key = (os.environ.get("GEMINI_API_KEY") or os.environ.get("GOOGLE_API_KEY") or "").strip()
+    if not api_key:
+        raise RuntimeError("GEMINI_API_KEY is not configured.")
     url = f"https://generativelanguage.googleapis.com/v1beta/models/{settings.gemini_model}:generateContent"
     resp = requests.post(
         url,
-        params={"key": api_key},
+        headers={
+            "x-goog-api-key": api_key,
+            "content-type": "application/json",
+        },
         json={
+            "systemInstruction": {"parts": [{"text": _EDITOR_SYSTEM}]},
             "contents": [{"parts": [{"text": prompt}]}],
-            "generationConfig": {"responseMimeType": "application/json", "temperature": 0.2},
+            "generationConfig": {
+                "responseMimeType": "application/json",
+                "responseSchema": _PICKS_SCHEMA,
+                "temperature": 0.2,
+                "maxOutputTokens": 4096,
+            },
         },
         timeout=90,
     )
     resp.raise_for_status()
-    text = resp.json()["candidates"][0]["content"]["parts"][0]["text"]
+    payload = resp.json()
+    candidates = payload.get("candidates") or []
+    if not candidates:
+        raise RuntimeError("Gemini returned no candidates (possibly blocked or empty response).")
+    parts = (candidates[0].get("content") or {}).get("parts") or []
+    text = "".join(str(p.get("text", "")) for p in parts).strip()
+    if not text:
+        raise RuntimeError("Gemini returned an empty response.")
     return _extract_json_obj(text)
 
 
 def _call_claude(prompt: str, settings: config.RuntimeSettings) -> dict:
-    api_key = (os.environ.get("ANTHROPIC_API_KEY") or os.environ.get("ANTHROPIC_AUTH_TOKEN") or "").strip()
+    api_key = os.environ.get("ANTHROPIC_API_KEY", "").strip()
+    auth_token = os.environ.get("ANTHROPIC_AUTH_TOKEN", "").strip()
+    if not api_key and not auth_token:
+        raise RuntimeError("ANTHROPIC_API_KEY is not configured.")
+    headers = {
+        "anthropic-version": "2023-06-01",
+        "content-type": "application/json",
+    }
+    if api_key:
+        headers["x-api-key"] = api_key
+    else:
+        headers["Authorization"] = f"Bearer {auth_token}"
     resp = requests.post(
         "https://api.anthropic.com/v1/messages",
-        headers={
-            "x-api-key": api_key,
-            "anthropic-version": "2023-06-01",
-            "content-type": "application/json",
-        },
+        headers=headers,
         json={
             "model": settings.claude_model,
-            "max_tokens": 2048,
+            "max_tokens": 4096,
+            "system": _EDITOR_SYSTEM,
             "messages": [{"role": "user", "content": prompt}],
         },
         timeout=90,
     )
     resp.raise_for_status()
-    text = resp.json()["content"][0]["text"]
+    payload = resp.json()
+    if payload.get("stop_reason") == "refusal":
+        raise RuntimeError("Claude declined to process this transcript.")
+    blocks = payload.get("content") or []
+    text = "".join(str(b.get("text", "")) for b in blocks if b.get("type") == "text").strip()
+    if not text:
+        raise RuntimeError("Claude returned an empty response.")
     return _extract_json_obj(text)
 
 
