@@ -465,20 +465,29 @@ def _cluster_stationary_faces(
     samples: Sequence[tuple[float, Sequence[NormBox]]],
     anchor: NormBox,
 ) -> tuple[float, float, float, float]:
-    """Return normalized (min_cx, max_cx, min_cy, max_cy) spanning all faces near the anchor webcam."""
+    """Return robust normalized (min_cx, max_cx, min_cy, max_cy) spanning stationary faces near the webcam.
+
+    Filters out oversized Haar false-positives (e.g. shirt/shoulder boxes) and uses robust
+    5th/95th percentiles so a single stray detection can never push the cluster past the real PiP border.
+    """
+    aw, ah = max(0.02, anchor[2]), max(0.02, anchor[3])
     near = [
         b
         for _t, boxes in samples
         for b in boxes
-        if b[2] <= 0.22
+        if b[2] <= min(0.22, aw * 1.65)
+        and b[3] <= min(0.28, ah * 1.65)
         and abs(b[0] - anchor[0]) <= 0.14
         and abs(b[1] - anchor[1]) <= 0.14
     ] or [anchor]
-    min_x = max(0.01, min(b[0] - b[2] * 0.55 for b in near))
-    max_x = min(0.99, max(b[0] + b[2] * 0.55 for b in near))
-    min_y = max(0.01, min(b[1] - b[3] * 0.55 for b in near))
-    max_y = min(0.99, max(b[1] + b[3] * 0.55 for b in near))
-    return (min_x, max_x, min_y, max_y)
+    # Keep robust center bounds around the real face cluster (ignore single-frame outliers)
+    xs0 = sorted(max(0.01, b[0] - b[2] * 0.45) for b in near)
+    xs1 = sorted(min(0.99, b[0] + b[2] * 0.45) for b in near)
+    ys0 = sorted(max(0.01, b[1] - b[3] * 0.45) for b in near)
+    ys1 = sorted(min(0.99, b[1] + b[3] * 0.45) for b in near)
+    lo_i = max(0, int(len(near) * 0.05))
+    hi_i = min(len(near) - 1, int(len(near) * 0.95))
+    return (xs0[lo_i], xs1[hi_i], ys0[lo_i], ys1[hi_i])
 
 
 def _detect_pip_with_score(

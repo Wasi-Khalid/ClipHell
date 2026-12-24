@@ -182,6 +182,19 @@ def test_consensus_webcam_keeps_gameplay_dead_center(tmp_path: Path):
     assert abs((g_crop.x + g_crop.w / 2.0) - 960.0) <= 2.0
 
 
+def test_cluster_stationary_faces_ignores_oversized_haar_outlier():
+    anchor = (0.15, 0.51, 0.055, 0.096)
+    samples = [
+        (t * 0.33, [(0.045, 0.512, 0.044, 0.078), (0.151, 0.512, 0.059, 0.106)])
+        for t in range(18)
+    ]
+    # Inject a single giant false-positive Haar detection extending past the real PiP bottom border (0.667)
+    samples.append((6.0, [(0.135, 0.578, 0.104, 0.185)]))
+    _x0, _x1, _y0, y1 = reframing._cluster_stationary_faces(samples, anchor)
+    assert y1 < 0.62, f"Outlier stretched cluster bottom edge past PiP border: y1={y1}"
+
+
+
 
 @pytest.mark.skipif(not shutil.which("ffmpeg"), reason="ffmpeg not installed")
 @pytest.mark.parametrize(
