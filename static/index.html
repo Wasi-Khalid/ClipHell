@@ -87,10 +87,10 @@
             <div class="sub-group">
               <span class="sub-label">Length</span>
               <div class="pill-strip" id="clipLengthGroup">
-                <button class="pill-opt" data-len="15,30" type="button">15–30s</button>
-                <button class="pill-opt active" data-len="30,60" type="button">30–60s</button>
-                <button class="pill-opt" data-len="45,60" type="button">45–60s</button>
-                <button class="pill-opt" data-len="60,90" type="button">60–90s</button>
+                <button class="pill-opt" data-len="15,30" type="button">15 to 30s</button>
+                <button class="pill-opt active" data-len="30,60" type="button">30 to 60s</button>
+                <button class="pill-opt" data-len="45,60" type="button">45 to 60s</button>
+                <button class="pill-opt" data-len="60,90" type="button">60 to 90s</button>
               </div>
             </div>
           </div>
@@ -322,13 +322,13 @@
         <div class="form-grid">
           <label>English Whisper model
             <select id="stWhisperModel">
-              <option value="tiny.en">tiny.en — fastest, lightest</option>
-              <option value="base.en">base.en — fast, good</option>
-              <option value="distil-small.en">distil-small.en — balanced (default)</option>
-              <option value="small.en">small.en — accurate</option>
-              <option value="distil-medium.en">distil-medium.en — fast &amp; sharp</option>
-              <option value="medium.en">medium.en — highest accuracy</option>
-              <option value="large-v3-turbo">large-v3-turbo — best on GPU</option>
+              <option value="tiny.en">tiny.en (fastest, lightest)</option>
+              <option value="base.en">base.en (fast, good)</option>
+              <option value="distil-small.en">distil-small.en (balanced default)</option>
+              <option value="small.en">small.en (accurate)</option>
+              <option value="distil-medium.en">distil-medium.en (fast &amp; sharp)</option>
+              <option value="medium.en">medium.en (highest accuracy)</option>
+              <option value="large-v3-turbo">large-v3-turbo (best on GPU)</option>
             </select>
           </label>
           <label>Compute device
@@ -340,10 +340,10 @@
           </label>
           <label class="full">Decoding beam size
             <select id="stBeam">
-              <option value="1">1 — Fastest (recommended)</option>
-              <option value="2">2 — Balanced</option>
-              <option value="3">3 — Slightly more accurate</option>
-              <option value="5">5 — Max accuracy (slower)</option>
+              <option value="1">1 (Fastest, recommended)</option>
+              <option value="2">2 (Balanced)</option>
+              <option value="3">3 (Slightly more accurate)</option>
+              <option value="5">5 (Max accuracy, slower)</option>
             </select>
           </label>
         </div>
@@ -400,7 +400,7 @@
       <div class="modal-head">
         <div>
           <h2>System Setup</h2>
-          <p class="modal-sub">Start services or download missing models right here—no terminal needed.</p>
+          <p class="modal-sub">Start services or download missing models right here with no terminal needed.</p>
         </div>
         <button class="icon-btn" data-close="setupModal" type="button">×</button>
       </div>
@@ -599,10 +599,10 @@
         </label>
         <label>Length
           <select id="rrLength">
-            <option value="15-30">15–30s</option>
-            <option value="30-60">30–60s</option>
-            <option value="45-60">45–60s</option>
-            <option value="60-90">60–90s</option>
+            <option value="15-30">15 to 30s</option>
+            <option value="30-60">30 to 60s</option>
+            <option value="45-60">45 to 60s</option>
+            <option value="60-90">60 to 90s</option>
           </select>
         </label>
         <label>Aspect Ratio
@@ -685,7 +685,7 @@
       </div>
       <div class="watch-stage">
         <button id="btnWatchPrev" class="watch-nav prev" type="button" title="Previous clip (←)">‹</button>
-        <video id="watchVideo" controls autoplay playsinline loop></video>
+        <video id="watchVideo" controls playsinline loop></video>
         <button id="btnWatchNext" class="watch-nav next" type="button" title="Next clip (→)">›</button>
       </div>
       <div class="watch-meta">

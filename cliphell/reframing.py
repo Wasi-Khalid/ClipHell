@@ -123,16 +123,17 @@ def detect_faces_in_clip(
 def estimate_corner_face_box(
     samples: Sequence[tuple[float, Sequence[NormBox]]],
 ) -> Optional[NormBox]:
-    """Find a stationary small face belonging to a corner webcam overlay.
+    """Find a stationary small face belonging to a webcam overlay at ANY edge or corner.
 
-    Strongly prefers true vertical+horizontal corners over mid-height faces
-    (such as game characters standing on the left/right side of a cutscene).
+    Supports all 8 placements (top-left, top-right, bottom-left, bottom-right, mid-left,
+    mid-right, top-center, bottom-center). Rejects only true center-screen faces where
+    gameplay characters or talking heads sit, and enforces strict stationarity.
     """
     cands: list[tuple[int, NormBox]] = [
         (i, b)
         for i, (_t, boxes) in enumerate(samples)
         for b in boxes
-        if b[2] <= 0.22 and not (0.30 <= b[0] <= 0.70)
+        if b[2] <= 0.22 and not (0.30 <= b[0] <= 0.70 and 0.28 <= b[1] <= 0.72)
     ]
     if not cands:
         return None
@@ -147,9 +148,14 @@ def estimate_corner_face_box(
         hits = len({i for i, b in cands if _near(a, b, 0.06)})
         edge_dist_x = min(a[0], 1.0 - a[0])
         edge_dist_y = min(a[1], 1.0 - a[1])
-        corner_bonus = 1.45 if _is_true_corner(a) else 0.75
+        if _is_true_corner(a):
+            pos_bonus = 1.45
+        elif a[1] < 0.28 or a[1] > 0.72:
+            pos_bonus = 1.15  # top-center / bottom-center webcam
+        else:
+            pos_bonus = 0.90  # mid-left / mid-right webcam
         proximity = max(0.2, 1.0 - 0.5 * (edge_dist_x + edge_dist_y))
-        return hits * corner_bonus * proximity
+        return hits * pos_bonus * proximity
 
     # Evaluate true corner candidates first whenever enough exist
     true_corner_cands = [item for item in cands if _is_true_corner(item[1])]
@@ -188,8 +194,10 @@ def estimate_corner_webcam(
         return None
 
     anchor = stable_face
-    on_right = anchor[0] >= 0.5
-    on_bottom = anchor[1] >= 0.5
+    on_left = anchor[0] <= 0.30
+    on_right = anchor[0] >= 0.70
+    on_bottom = anchor[1] >= 0.72
+    on_top = anchor[1] <= 0.28
     near_faces = [
         bx
         for _t, boxes in samples
@@ -200,6 +208,7 @@ def estimate_corner_webcam(
     ] or [anchor]
 
     med_w = statistics.median(b[2] for b in near_faces)
+    med_x = anchor[0]
     med_y = anchor[1]
     min_cx = min(b[0] - b[2] for b in near_faces)
     max_cx = max(b[0] + b[2] for b in near_faces)
@@ -207,11 +216,20 @@ def estimate_corner_webcam(
 
     cam_w = int(round(span_w * src_w))
     cam_h = int(round(cam_w * 9 / 16))
-    cam_x = src_w - cam_w if on_right else 0
-    if on_bottom:
-        cam_y = min(src_h - cam_h, max(0, src_h - cam_h))
+    if on_left:
+        cam_x = 0
+    elif on_right:
+        cam_x = src_w - cam_w
     else:
+        # Top-center / bottom-center webcam: center horizontally on the face
+        cam_x = max(0, min(src_w - cam_w, int(round(med_x * src_w - cam_w / 2.0))))
+    if on_bottom:
+        cam_y = max(0, src_h - cam_h)
+    elif on_top:
         cam_y = max(0, int(round(med_y * src_h - cam_h * 0.42)))
+    else:
+        # Mid-edge webcam (e.g. left-middle / right-middle PiP overlay): center vertically on the face
+        cam_y = max(0, min(src_h - cam_h, int(round(med_y * src_h - cam_h * 0.45))))
     return PixelRect(cam_x, cam_y, cam_w, cam_h).clamped(src_w, src_h)
 
 
@@ -251,13 +269,30 @@ def centered_gameplay_crop(
     fit = _crop_to_aspect_rect(src_w, src_h, out_w, out_h, center_x=0.5, center_y=0.5, y_bias=0.5)
     gx, gy, gw, gh = fit.x, fit.y, fit.w, fit.h
     if cam_rect is not None and src_w / max(1, src_h) >= out_w / max(1, out_h):
-        cam_left = max(0, cam_rect.x - pad)
-        cam_right = min(src_w, cam_rect.x + cam_rect.w + pad)
-        cam_on_right = (cam_rect.x + cam_rect.w / 2.0) >= (src_w / 2.0)
-        if cam_on_right and (gx + gw) > cam_left:
-            gx = max(0, cam_left - gw)
-        elif (not cam_on_right) and gx < cam_right:
-            gx = min(src_w - gw, cam_right)
+        cam_cx = cam_rect.x + cam_rect.w / 2.0
+        cam_cy = cam_rect.y + cam_rect.h / 2.0
+        is_center_h = (0.35 * src_w) <= cam_cx <= (0.65 * src_w)
+        if is_center_h:
+            # Top-center / bottom-center webcam: trim vertically so gameplay stays centered horizontally
+            if cam_cy < src_h / 2.0:
+                safe_top = min(src_h - 2, cam_rect.y + cam_rect.h + pad)
+                avail_h = src_h - safe_top
+                if avail_h >= src_h * 0.50:
+                    sub = _crop_to_aspect_rect(src_w, avail_h, out_w, out_h, center_x=0.5, center_y=0.5, y_bias=0.5)
+                    return PixelRect(sub.x, safe_top + sub.y, sub.w, sub.h).clamped(src_w, src_h)
+            else:
+                safe_bot = max(2, cam_rect.y - pad)
+                if safe_bot >= src_h * 0.50:
+                    sub = _crop_to_aspect_rect(src_w, safe_bot, out_w, out_h, center_x=0.5, center_y=0.5, y_bias=0.5)
+                    return PixelRect(sub.x, sub.y, sub.w, sub.h).clamped(src_w, src_h)
+        else:
+            cam_left = max(0, cam_rect.x - pad)
+            cam_right = min(src_w, cam_rect.x + cam_rect.w + pad)
+            cam_on_right = cam_cx >= (src_w / 2.0)
+            if cam_on_right and (gx + gw) > cam_left:
+                gx = max(0, cam_left - gw)
+            elif (not cam_on_right) and gx < cam_right:
+                gx = min(src_w - gw, cam_right)
     return PixelRect(gx, gy, gw, gh).clamped(src_w, src_h)
 
 
@@ -484,41 +519,102 @@ def detect_pip_rectangle(
         return cam_hint
 
     med = np.median(np.stack(frames, axis=0), axis=0)
-    right, bottom = fx >= 0.5, fy >= 0.5
     fx_px = min(max(4, int(fx * w_px)), w_px - 5)
     fy_px = min(max(4, int(fy * h_px)), h_px - 5)
 
-    y_lo, y_hi = (int(0.42 * h_px), fy_px - 4) if bottom else (fy_px + 4, int(0.58 * h_px))
-    x_lo, x_hi = (int(0.48 * w_px), fx_px - 4) if right else (fx_px + 4, int(0.52 * w_px))
-    if y_hi - y_lo < 6 or x_hi - x_lo < 6:
+    # Search all 4 directions around (fx_px, fy_px) so ANY webcam placement works:
+    # corner (flush or inset), mid-left/mid-right (flush or inset), top-center/bottom-center.
+    top_lo = max(2, fy_px - int(0.45 * h_px))
+    top_hi = max(top_lo + 1, fy_px - 4)
+    bot_lo = min(h_px - 3, fy_px + 4)
+    bot_hi = min(h_px - 2, fy_px + int(0.45 * h_px))
+    left_lo = max(2, fx_px - int(0.45 * w_px))
+    left_hi = max(left_lo + 1, fx_px - 4)
+    right_lo = min(w_px - 3, fx_px + 4)
+    right_hi = min(w_px - 2, fx_px + int(0.45 * w_px))
+
+    def _strongest_h_edge(y0: int, y1: int, ca: int, cb: int) -> tuple[int, float]:
+        if y1 - y0 < 4 or cb - ca < 10:
+            return y0, 0.0
+        diff = (np.abs(med[y0:y1, ca:cb] - med[y0 - 1 : y1 - 1, ca:cb]) > 4.0).mean(axis=1)
+        idx = int(np.argmax(diff))
+        return idx + y0, float(diff[idx])
+
+    def _strongest_v_edge(x0: int, x1: int, ra: int, rb: int) -> tuple[int, float]:
+        if x1 - x0 < 4 or rb - ra < 10:
+            return x0, 0.0
+        diff = (np.abs(med[ra:rb, x0:x1] - med[ra:rb, x0 - 1 : x1 - 1]) > 4.0).mean(axis=0)
+        idx = int(np.argmax(diff))
+        return idx + x0, float(diff[idx])
+
+    # Initial horizontal span around face for finding top/bottom edges
+    col_a = max(2, fx_px - int(0.14 * w_px)) if fx >= 0.30 else 2
+    col_b = min(w_px - 2, fx_px + int(0.14 * w_px)) if fx <= 0.70 else w_px - 2
+    if fx > 0.70:
+        col_a = fx_px
+    elif fx < 0.30:
+        col_b = fx_px
+
+    cand_top, top_cov = _strongest_h_edge(top_lo, top_hi, col_a, col_b)
+    cand_bot, bot_cov = _strongest_h_edge(bot_lo, bot_hi, col_a, col_b)
+
+    if top_cov >= 0.55 and bot_cov >= 0.55:
+        ry0_px, ry1_px = cand_top, cand_bot
+    elif fy >= 0.5 and top_cov >= 0.55:
+        ry0_px, ry1_px = cand_top, h_px
+    elif fy < 0.5 and bot_cov >= 0.55:
+        ry0_px, ry1_px = 0, cand_bot
+    else:
         return cam_hint
 
-    col_a, col_b = (fx_px, w_px - 2) if right else (2, fx_px)
-    h_init = np.abs(med[y_lo:y_hi, col_a:col_b] - med[y_lo - 1 : y_hi - 1, col_a:col_b]).mean(axis=1)
-    est_y = int(np.argmax(h_init)) + y_lo
-
-    row_a, row_b = (est_y + 2, h_px - 2) if bottom else (2, est_y - 2)
-    if row_b - row_a < 10:
-        return cam_hint
-    v_jump = (np.abs(med[row_a:row_b, x_lo:x_hi] - med[row_a:row_b, x_lo - 1 : x_hi - 1]) > 4.0).mean(axis=0)
-    best_x = int(np.argmax(v_jump)) + x_lo
-    v_cov = float(v_jump.max())
-
-    col_a2, col_b2 = (best_x + 2, w_px - 2) if right else (2, best_x - 2)
-    if col_b2 - col_a2 < 10:
-        return cam_hint
-    h_jump = (np.abs(med[y_lo:y_hi, col_a2:col_b2] - med[y_lo - 1 : y_hi - 1, col_a2:col_b2]) > 4.0).mean(axis=1)
-    best_y = int(np.argmax(h_jump)) + y_lo
-    h_cov = float(h_jump.max())
-
-    if v_cov < 0.55 or h_cov < 0.55:
+    if (ry1_px - ry0_px) < int(0.14 * h_px):
         return cam_hint
 
-    rx0, rx1 = (best_x / w_px, 1.0) if right else (0.0, best_x / w_px)
-    ry0, ry1 = (best_y / h_px, 1.0) if bottom else (0.0, best_y / h_px)
-    if not (0.15 <= rx1 - rx0 <= 0.50 and 0.15 <= ry1 - ry0 <= 0.50):
+    row_a = max(2, ry0_px + 2)
+    row_b = min(h_px - 2, ry1_px - 2)
+    cand_left, left_cov = _strongest_v_edge(left_lo, left_hi, row_a, row_b)
+    cand_right, right_cov = _strongest_v_edge(right_lo, right_hi, row_a, row_b)
+
+    if left_cov >= 0.55 and right_cov >= 0.55:
+        rx0_px, rx1_px = cand_left, cand_right
+    elif fx >= 0.5 and left_cov >= 0.55:
+        rx0_px, rx1_px = cand_left, w_px
+    elif fx < 0.5 and right_cov >= 0.55:
+        rx0_px, rx1_px = 0, cand_right
+    else:
         return cam_hint
-    if not (rx0 <= fx <= rx1 and ry0 <= fy <= ry1):
+
+    if (rx1_px - rx0_px) < int(0.12 * w_px):
+        return cam_hint
+
+    # Re-verify inner horizontal edges around the detected border (never jump into the streamer's face)
+    col_a2 = max(2, rx0_px + 2)
+    col_b2 = min(w_px - 2, rx1_px - 2)
+    if ry0_px > 0:
+        t_lo, t_hi = max(top_lo, ry0_px - 2), min(top_hi, ry0_px + 3)
+        if t_hi > t_lo:
+            ry0_px, t_cov2 = _strongest_h_edge(t_lo, t_hi, col_a2, col_b2)
+        else:
+            t_cov2 = top_cov
+        if t_cov2 < 0.38:
+            return cam_hint
+    if ry1_px < h_px:
+        b_lo, b_hi = max(bot_lo, ry1_px - 2), min(bot_hi, ry1_px + 3)
+        if b_hi > b_lo:
+            ry1_px, b_cov2 = _strongest_h_edge(b_lo, b_hi, col_a2, col_b2)
+        else:
+            b_cov2 = bot_cov
+        if b_cov2 < 0.38:
+            return cam_hint
+
+    rx0, rx1 = rx0_px / w_px, rx1_px / w_px
+    ry0, ry1 = ry0_px / h_px, ry1_px / h_px
+    if not (
+        0.12 <= (rx1 - rx0) <= 0.50
+        and 0.14 <= (ry1 - ry0) <= 0.55
+        and rx0 <= fx <= rx1
+        and ry0 <= fy <= ry1
+    ):
         return cam_hint
 
     x_px = int(round(rx0 * src_w))
@@ -536,14 +632,25 @@ def split_would_overlap_cam(
     cam_rect: PixelRect,
     cam_face: Optional[NormBox] = None,
 ) -> bool:
-    """True when the gameplay crop cannot exclude the detected webcam/face (would show double face)."""
+    """True when the gameplay crop cannot exclude the detected webcam/face (2D overlap check)."""
     g_crop = centered_gameplay_crop(src_w, src_h, out_w, game_h, cam_rect, pad=4)
+
+    def _overlaps(ax0: float, ay0: float, ax1: float, ay1: float) -> bool:
+        return (
+            g_crop.x < ax1
+            and (g_crop.x + g_crop.w) > ax0
+            and g_crop.y < ay1
+            and (g_crop.y + g_crop.h) > ay0
+        )
+
     if cam_face is not None:
         fx0 = (cam_face[0] - cam_face[2] / 2.0) * src_w
         fx1 = (cam_face[0] + cam_face[2] / 2.0) * src_w
-        if g_crop.x < fx1 and (g_crop.x + g_crop.w) > fx0:
+        fy0 = (cam_face[1] - cam_face[3] / 2.0) * src_h
+        fy1 = (cam_face[1] + cam_face[3] / 2.0) * src_h
+        if _overlaps(fx0, fy0, fx1, fy1):
             return True
-    return g_crop.x < (cam_rect.x + cam_rect.w) and (g_crop.x + g_crop.w) > cam_rect.x
+    return _overlaps(cam_rect.x, cam_rect.y, cam_rect.x + cam_rect.w, cam_rect.y + cam_rect.h)
 
 
 def detect_podcast_boxes(

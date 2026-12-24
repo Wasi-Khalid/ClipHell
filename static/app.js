@@ -38,12 +38,26 @@
     setTimeout(() => { el.style.opacity = "0"; el.style.transition = "opacity 0.2s"; setTimeout(() => el.remove(), 220); }, 3600);
   }
 
+  let watchToken = 0;
+
+  function stopVideoHard(v) {
+    if (!v) return;
+    try {
+      v.muted = true;
+      v.pause();
+      v.currentTime = 0;
+      v.removeAttribute("src");
+      v.removeAttribute("poster");
+      v.load();
+    } catch (_) {}
+  }
+
   function openModal(id) { $(id).classList.remove("hidden"); }
   function closeModal(id) {
     $(id).classList.add("hidden");
     if (id === "watchModal") {
-      const v = $("watchVideo");
-      if (v) { v.pause(); v.removeAttribute("src"); v.load(); }
+      watchToken += 1;
+      stopVideoHard($("watchVideo"));
       state.watchTarget = null;
     }
   }
@@ -56,6 +70,7 @@
     const clip = clips[pos];
     // Pause any inline videos behind the theater modal
     document.querySelectorAll(".clip-card video").forEach((el) => { try { el.pause(); } catch (_) {} });
+    const token = ++watchToken;
     state.watchTarget = { jid, idx: clip.index, pos, total: clips.length };
     const score = Math.round(Number(clip.score || 0));
     const dur = Math.round(Number(clip.length || (clip.end - clip.start) || 0));
@@ -74,10 +89,16 @@
     }
     $("wReason").textContent = clip.reason || clip.description || "";
     const vid = $("watchVideo");
+    vid.muted = false;
     vid.loop = $("wLoopToggle").checked;
     vid.poster = clip.thumbnail_url || "";
     vid.src = clip.video_url;
-    vid.play().catch(() => {});
+    const playPromise = vid.play();
+    if (playPromise && typeof playPromise.then === "function") {
+      playPromise.then(() => {
+        if (token !== watchToken) stopVideoHard(vid);
+      }).catch(() => {});
+    }
     $("btnWatchPrev").disabled = pos <= 0;
     $("btnWatchNext").disabled = pos >= clips.length - 1;
     openModal("watchModal");
@@ -252,7 +273,7 @@
           reject(new Error(data.detail || `Upload failed (${xhr.status})`));
         }
       });
-      xhr.addEventListener("error", () => reject(new Error("Upload failed — connection to ClipHell server lost.")));
+      xhr.addEventListener("error", () => reject(new Error("Upload failed: connection to ClipHell server lost.")));
       xhr.addEventListener("abort", () => reject(new Error("Upload cancelled.")));
       xhr.send(formData);
     });
@@ -831,7 +852,7 @@
     } else if (s.cuda_needs_runtime) {
       gpuPill.textContent = "CUDA needed";
       gpuPill.className = "state-pill warn";
-      $("gpuStatusLine").textContent = `NVIDIA GPU detected — install CUDA 12 runtime to unlock GPU speed`;
+      $("gpuStatusLine").textContent = `NVIDIA GPU detected: install CUDA 12 runtime to unlock GPU speed`;
       $("btnInstallCudaSettings").classList.remove("hidden");
     } else {
       gpuPill.textContent = "CPU mode";
@@ -852,7 +873,7 @@
     if (env.ai.ollama_running) {
       olPill.textContent = "Running";
       olPill.className = "state-pill ok";
-      $("stOllamaDetail").textContent = env.ai.model_ready ? `Model ${env.ai.model} ready` : `Running — model ${env.ai.model} not pulled yet`;
+      $("stOllamaDetail").textContent = env.ai.model_ready ? `Model ${env.ai.model} ready` : `Running, model ${env.ai.model} not pulled yet`;
       olBtn.classList.add("hidden");
     } else if (env.ai.ollama_installed) {
       olPill.textContent = "Stopped";
@@ -991,7 +1012,7 @@
         genBtn.textContent = "Starting…";
         await apiJson("/api/jobs", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ url, ...common }) });
         $("inputUrl").value = "";
-        toast("Job started — watching live progress", "ok");
+        toast("Job started. Watching live progress.", "ok");
       } else {
         const file = $("inputFile").files?.[0];
         if (!file) { toast("Select a local video file first.", "warn"); return; }
@@ -1007,7 +1028,7 @@
           genBtn.textContent = `Uploading ${pct}% (${mbDone}/${mbTot} MB)…`;
         });
         $("inputFile").value = "";
-        toast("Upload complete — processing started", "ok");
+        toast("Upload complete. Processing started.", "ok");
       }
       refreshJobs();
     } catch (err) {
@@ -1292,6 +1313,17 @@
       e.preventDefault();
       const v = $("watchVideo");
       if (v.paused) v.play().catch(() => {}); else v.pause();
+    }
+  });
+
+  // Always silence video playback if the window hides or unloads
+  window.addEventListener("pagehide", () => {
+    stopVideoHard($("watchVideo"));
+    document.querySelectorAll("video").forEach((el) => { try { el.pause(); } catch (_) {} });
+  });
+  document.addEventListener("visibilitychange", () => {
+    if (document.hidden && !state.watchTarget) {
+      stopVideoHard($("watchVideo"));
     }
   });
 

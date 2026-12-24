@@ -168,7 +168,7 @@ def check_environment() -> dict:
             "detail": (
                 "CUDA 12 ready"
                 if cuda_ok
-                else ("NVIDIA GPU detected — CUDA 12 runtime install needed" if cuda_needed else "CPU mode")
+                else ("NVIDIA GPU detected: CUDA 12 runtime install needed" if cuda_needed else "CPU mode")
             ),
         },
         "ai": ai,

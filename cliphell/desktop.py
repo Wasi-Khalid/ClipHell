@@ -163,7 +163,7 @@ class DesktopApi:
 
         closed = threading.Event()
         win = webview.create_window(
-            "Sign in to YouTube — ClipHell",
+            "Sign in to YouTube | ClipHell",
             "https://accounts.google.com/ServiceLogin?continue=https%3A%2F%2Fwww.youtube.com%2F",
             width=520,
             height=720,

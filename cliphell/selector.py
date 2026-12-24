@@ -111,7 +111,7 @@ def _clean_text(text: str) -> str:
 
 
 def _trim_words(text: str, max_chars: int = 160) -> str:
-    """Truncate cleanly at a word boundary — never chop a word in half."""
+    """Truncate cleanly at a word boundary without chopping a word in half."""
     clean = _clean_text(text)
     if len(clean) <= max_chars:
         return clean
@@ -139,7 +139,7 @@ _EDITOR_SYSTEM = (
     "You are a senior short-form viral editor cutting long videos into high-retention YouTube Shorts, Reels, and TikToks. "
     "A clip wins when a stranger scrolls in with zero context, is hooked inside 2 seconds, stays for the payoff, and shares it. "
     "Selection rules: "
-    "(1) Open on instant tension, surprise, conflict, a bold claim, a wild reaction, or the exact start of a story — never dead air or throat-clearing. "
+    "(1) Open on instant tension, surprise, conflict, a bold claim, a wild reaction, or the exact start of a story; never dead air or throat-clearing. "
     "(2) Stand 100% alone with zero reliance on earlier context. "
     "(3) Deliver a clear payoff, punchline, twist, clutch, or takeaway before the clip ends. "
     "(4) End cleanly on a complete thought, never mid-sentence. "

@@ -616,7 +616,7 @@ def _execute_job(
         job["error_code"] = None
         _prog(
             1.0,
-            f"Done — {len(rendered_clips)} clip{'s' if len(rendered_clips) != 1 else ''} ready",
+            f"Done: {len(rendered_clips)} clip{'s' if len(rendered_clips) != 1 else ''} ready",
             step=3,
             detail="Ready to download or edit",
         )
