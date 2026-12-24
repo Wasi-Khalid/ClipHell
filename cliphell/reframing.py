@@ -1126,20 +1126,31 @@ def render_clip(
                 cam_rect = refined
                 pip_locked = True
                 cam_face = None
-            game_frac = {
-                "split_50_50": 0.50,
-                "split_70_30": 0.70,
-                "split_30_70": 0.70,
-                "split_40_60": 0.60,
-                "cam_top_30_70": 0.70,
-                "cam_top_50_50": 0.50,
-            }[resolved_layout]
-            game_h = (int(round(out_h * game_frac)) // 2) * 2
-            if split_would_overlap_cam(src_w, src_h, out_w, game_h, cam_rect, cam_face):
-                # Fail closed instead of rendering double faces or overlapping panels
-                close_frames = sum(1 for _t, boxes in samples if any(b[2] >= 0.07 for b in boxes))
-                resolved_layout = "fill" if close_frames >= max(3, int(len(samples) * 0.5)) else "fit"
-                cam_rect, cam_face, is_split, pip_locked = None, None, False, False
+
+            # In AUTO mode, NEVER force a streamer split on a non-webcam video (IRL, BTS, vlog, interview).
+            # Require a temporally locked PiP webcam border (pip_locked == True) before splitting!
+            if (layout or "auto").strip().lower() == "auto" and not pip_locked:
+                if detect_podcast_speakers(samples) is not None and out_h > out_w:
+                    resolved_layout = "podcast"
+                else:
+                    close_frames = sum(1 for _t, boxes in samples if any(b[2] >= 0.07 for b in boxes))
+                    resolved_layout = "fill" if close_frames >= max(3, int(len(samples) * 0.5)) else "fit"
+                cam_rect, cam_face, is_split = None, None, False
+            else:
+                game_frac = {
+                    "split_50_50": 0.50,
+                    "split_70_30": 0.70,
+                    "split_30_70": 0.70,
+                    "split_40_60": 0.60,
+                    "cam_top_30_70": 0.70,
+                    "cam_top_50_50": 0.50,
+                }[resolved_layout]
+                game_h = (int(round(out_h * game_frac)) // 2) * 2
+                if split_would_overlap_cam(src_w, src_h, out_w, game_h, cam_rect, cam_face):
+                    # Fail closed instead of rendering double faces or overlapping panels
+                    close_frames = sum(1 for _t, boxes in samples if any(b[2] >= 0.07 for b in boxes))
+                    resolved_layout = "fill" if close_frames >= max(3, int(len(samples) * 0.5)) else "fit"
+                    cam_rect, cam_face, is_split, pip_locked = None, None, False, False
         else:
             # Fail closed when no stationary corner webcam was found
             close_frames = sum(1 for _t, boxes in samples if any(b[2] >= 0.07 for b in boxes))
