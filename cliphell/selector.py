@@ -108,27 +108,38 @@ def _trim_words(text: str, max_chars: int = 160) -> str:
     return f"{cut}…" if cut else clean[:max_chars]
 
 
-def _make_short_hook(text: str, max_words: int = 7) -> str:
-    """Keep the first punchy sentence cleanly without chopping mid-clause at 5 words."""
-    clean = _clean_text(text).strip('"')
+def _make_short_hook(text: str, max_words: int = 6) -> str:
+    """Keep a tight, punchy 3-6 word on-screen hook banner with no trailing clutter."""
+    clean = _clean_text(text).strip('"\'“”‘’')
     if not clean:
         return ""
-    first_sent = re.split(r"(?<=[.?!])\s+", clean)[0]
+    first_sent = re.split(r"(?<=[.?!])\s+", clean)[0].strip()
     words = first_sent.split()
     if len(words) > max_words:
-        return " ".join(words[:max_words]).rstrip(",;:") + "..."
-    return first_sent
+        trimmed = " ".join(words[:max_words]).rstrip(",;:-–—")
+        # Avoid leaving dangling filler/article words at the end
+        while trimmed and trimmed.split()[-1].lower() in {"the", "a", "an", "to", "of", "and", "or", "for", "with", "in", "on", "is", "was"}:
+            trimmed = " ".join(trimmed.split()[:-1]).rstrip(",;:-–—")
+        return trimmed or " ".join(words[:max_words])
+    return first_sent.rstrip(",;:-–—")
 
 
 _EDITOR_SYSTEM = (
-    "You are a short-form video editor picking standout moments from long videos for YouTube Shorts. "
-    "A clip wins when someone with zero prior context cares within two seconds, watches to the end, and wants to share it. "
-    "Choose moments that: (1) open on a strong line—bold claim, surprise, conflict, question, or story beat; "
-    "(2) stand completely alone without earlier context; (3) deliver a clear payoff, punchline, twist, or lesson; "
-    "(4) end on a complete thought, never mid-sentence. "
-    "Skip intros, sponsor reads, housekeeping, and rambling stretches. Prefer distinct moments over overlapping points. "
-    "Never copy caption tags like [music], >>, or <<. "
-    "Score honestly: 90+ is rare and means genuinely viral standalone potential; an average usable clip is 60-75."
+    "You are a senior short-form viral editor cutting long videos into high-retention YouTube Shorts, Reels, and TikToks. "
+    "A clip wins when a stranger scrolls in with zero context, is hooked inside 2 seconds, stays for the payoff, and shares it. "
+    "Selection rules: "
+    "(1) Open on instant tension, surprise, conflict, a bold claim, a wild reaction, or the exact start of a story — never dead air or throat-clearing. "
+    "(2) Stand 100% alone with zero reliance on earlier context. "
+    "(3) Deliver a clear payoff, punchline, twist, clutch, or takeaway before the clip ends. "
+    "(4) End cleanly on a complete thought, never mid-sentence. "
+    "Skip intros, sponsor reads, housekeeping, and rambling stretches. Never copy caption tags like [music], >>, or <<. "
+    "Copywriting rules: "
+    "- title: Scroll-stopping, specific, curiosity-driven, under 55 chars (no clickbait spam, no quotes). "
+    "- hook: 3 to 5 punchy uppercase-ready words for the opening banner (e.g., 'HE MISSED THE SHOT', 'NEVER DO THIS', 'WAIT FOR THE ENDING'). "
+    "- reason: One concrete sentence explaining the hook + payoff. "
+    "- description: 1-2 crisp conversational sentences ending naturally (no hashtags inside description). "
+    "- hashtags: 3-5 relevant lowercase tags without '#'. "
+    "Score honestly: 90+ is rare and means genuinely viral standalone potential; solid usable clips score 65-82."
 )
 
 _PICKS_SCHEMA: dict = {

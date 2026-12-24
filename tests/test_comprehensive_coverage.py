@@ -235,7 +235,7 @@ def test_captions_punctuation_chunking_empty_and_hook_top():
 def test_selector_sentence_hooks_cleaning_and_malformed_json():
     assert selector._make_short_hook("Three pipes remain. It will explode.") == "Three pipes remain."
     long_hook = selector._make_short_hook("One two three four five six seven eight nine ten.")
-    assert long_hook.endswith("...") and len(long_hook.split()) == 7
+    assert not long_hook.endswith("...") and len(long_hook.split()) <= 6
     assert selector._clean_text("&gt;&gt; &lt;&lt; [Music] (cheers) Hey ♪") == "Hey"
     assert selector._trim_words("alpha beta gamma delta", 12) == "alpha beta…"
 
