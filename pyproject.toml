@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "cliphell"
-version = "1.0.4"
+version = "1.0.5"
 description = "ClipHell — Local-first AI video clipper for macOS and Windows"
 authors = [{ name = "Wasi Khalid — Vancroft" }]
 license = { file = "LICENSE" }
