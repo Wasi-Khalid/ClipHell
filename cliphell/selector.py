@@ -202,7 +202,7 @@ def select_heuristic(
                     start=round(start_t, 2),
                     end=round(sentences[j].end, 2),
                     title=title or "Highlight",
-                    hook="",  # hooks must be written by AI, never sliced raw from transcript
+                    hook=_make_short_hook(best_line, max_words=5),
                     score=score,
                     reason="Strong pacing and reaction cues for a standalone Short.",
                     description=_trim_words(joined, 180),
@@ -217,7 +217,7 @@ def select_heuristic(
             start=round(s0.start, 2),
             end=round(s_last.end, 2),
             title=title,
-            hook="",
+            hook=_make_short_hook(title, max_words=5),
             score=60,
             reason="Full available segment from this clip range.",
             description=_trim_words(joined, 180),

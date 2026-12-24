@@ -211,7 +211,7 @@ def test_source_json3_offsets_and_non_english():
              TimedWord("boss", 1.6, 2.0), TimedWord("fight!", 2.0, 2.5)]
     pick = selector.select_heuristic(selector.group_sentences(dirty), clip_count=1, min_len=1, max_len=10)[0]
     assert ">>" not in pick.title and "<<" not in pick.title and "[music]" not in pick.title
-    assert pick.hook == ""
+    assert pick.hook != "" and ">>" not in pick.hook and "[music]" not in pick.hook
     assert ">>" not in pick.description and "<<" not in pick.description and "[music]" not in pick.description
     assert selector._trim_words("one two three four five six", 15).endswith("…")
     assert "fou" not in selector._trim_words("one two three four five six", 15)

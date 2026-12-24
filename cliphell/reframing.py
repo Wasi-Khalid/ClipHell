@@ -933,7 +933,11 @@ def render_clip(
     created_fonts_dir = False
     if caption_words or hook_text.strip():
         import shutil
-        from . import config
+        from . import config, setup_check
+
+        ff_status = setup_check.check_ffmpeg()
+        if not ff_status.get("ok"):
+            raise RuntimeError(ff_status.get("detail") or "ffmpeg lacks libass support for burned-in captions.")
 
         ass_path = out_path.with_suffix(".ass")
         script = captions.build_ass_script(
